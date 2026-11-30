@@ -1,6 +1,7 @@
 using RoomBooking.Domain.Results;
 using RoomBooking.Domain.Rules;
 using RoomBooking.Domain.Scheduling;
+using RoomBooking.Domain.Users;
 
 namespace RoomBooking.Domain.Tests;
 
@@ -86,6 +87,61 @@ public class BookingRulesTests
         Assert.That(error, Is.Null);
     }
 
+    [TestCase(10, 12)]
+    [TestCase(8, 10)]
+    [TestCase(20, 22)]
+    public void WorkingHours_AllowsSlotsWithinWorkingHours(int startHour, int endHour)
+    {
+        var request = new BookingRequest(TestData.Student(), TestData.Wednesday(startHour, endHour));
+
+        var error = new WorkingHoursRule().Check(request, TestData.Now);
+
+        Assert.That(error, Is.Null);
+    }
+
+    [TestCase(7, 9)]
+    [TestCase(21, 23)]
+    [TestCase(6, 7)]
+    [TestCase(22, 23)]
+    [TestCase(23, 24)]
+    [TestCase(22, 25)]
+    [TestCase(8, 58)]
+    public void WorkingHours_RejectsSlotsOutsideWorkingHours(int startHour, int endHour)
+    {
+        var request = new BookingRequest(TestData.Teacher(), TestData.Wednesday(startHour, endHour));
+
+        var error = new WorkingHoursRule().Check(request, TestData.Now);
+
+        Assert.That(error?.Code, Is.EqualTo(BookingErrorCode.OutsideWorkingHours));
+    }
+
+    [TestCase(-1, 0)]
+    [TestCase(0, 1)]
+    public void WorkingHours_RejectsSlotsOneTickOutsideWorkingHours(int startOffset, int endOffset)
+    {
+        var workingDay = TestData.Wednesday(8, 22);
+        var slot = new TimeSlot(workingDay.Start.AddTicks(startOffset), workingDay.End.AddTicks(endOffset));
+        var request = new BookingRequest(TestData.Student(), slot);
+
+        var error = new WorkingHoursRule().Check(request, TestData.Now);
+
+        Assert.That(error?.Code, Is.EqualTo(BookingErrorCode.OutsideWorkingHours));
+    }
+
+    [TestCase(UserRole.Student)]
+    [TestCase(UserRole.Teacher)]
+    public void WorkingHours_AppliesToBothRoles(UserRole role)
+    {
+        var user = new User(Guid.NewGuid(), "Пользователь", role);
+        var rule = new WorkingHoursRule();
+
+        var inside = rule.Check(new BookingRequest(user, TestData.Wednesday(8, 9)), TestData.Now);
+        var outside = rule.Check(new BookingRequest(user, TestData.Wednesday(7, 8)), TestData.Now);
+
+        Assert.That(inside, Is.Null);
+        Assert.That(outside?.Code, Is.EqualTo(BookingErrorCode.OutsideWorkingHours));
+    }
+
     [Test]
     public void Policy_ReturnsFirstViolatedRule()
     {
@@ -95,5 +151,40 @@ public class BookingRulesTests
         var error = BookingPolicy.CreateDefault().Check(request, TestData.Now);
 
         Assert.That(error?.Code, Is.EqualTo(BookingErrorCode.InPast));
+    }
+
+    [TestCase(7, 11, BookingErrorCode.TooLong)]
+    [TestCase(7, 8, BookingErrorCode.WeekendNotAllowed)]
+    [TestCase(10, 11, BookingErrorCode.WeekendNotAllowed)]
+    public void Policy_PreservesExistingRulesAndTheirPrecedence(
+        int startHour, int endHour, BookingErrorCode expectedCode)
+    {
+        var slot = new TimeSlot(Saturday.Date.AddHours(startHour), Saturday.Date.AddHours(endHour));
+        var request = new BookingRequest(TestData.Student(), slot);
+
+        var error = BookingPolicy.CreateDefault().Check(request, TestData.Now);
+
+        Assert.That(error?.Code, Is.EqualTo(expectedCode));
+    }
+
+    [Test]
+    public void Policy_AllowsTeacherOnSaturdayWithinWorkingHours()
+    {
+        var slot = new TimeSlot(Saturday, Saturday.AddHours(1));
+        var request = new BookingRequest(TestData.Teacher(), slot);
+
+        var error = BookingPolicy.CreateDefault().Check(request, TestData.Now);
+
+        Assert.That(error, Is.Null);
+    }
+
+    [Test]
+    public void Policy_RejectsSlotOutsideWorkingHours_WhenOtherRulesAllowIt()
+    {
+        var request = new BookingRequest(TestData.Teacher(), TestData.Wednesday(21, 23));
+
+        var error = BookingPolicy.CreateDefault().Check(request, TestData.Now);
+
+        Assert.That(error?.Code, Is.EqualTo(BookingErrorCode.OutsideWorkingHours));
     }
 }
