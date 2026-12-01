@@ -1,6 +1,7 @@
 ﻿<Project Sdk="Microsoft.NET.Sdk">
 
   <ItemGroup>
+    <PackageReference Include="Microsoft.EntityFrameworkCore.Sqlite" Version="8.0.34" />
     <ProjectReference Include="..\RoomBooking.Application\RoomBooking.Application.csproj" />
   </ItemGroup>
 
