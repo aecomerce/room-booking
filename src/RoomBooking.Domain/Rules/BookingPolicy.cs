@@ -22,7 +22,8 @@ public sealed class BookingPolicy
         {
             new NotInPastRule(),
             new MaxDurationRule(DefaultMaxDuration),
-            new StudentWeekdaysOnlyRule()
+            new StudentWeekdaysOnlyRule(),
+            new WorkingHoursRule()
         });
 
     /// <summary>
