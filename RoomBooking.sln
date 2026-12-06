@@ -1,4 +1,4 @@
-﻿
+
 Microsoft Visual Studio Solution File, Format Version 12.00
 # Visual Studio Version 17
 VisualStudioVersion = 17.0.31903.59
@@ -20,6 +20,8 @@ EndProject
 Project("{FAE04EC0-301F-11D3-BF4B-00C04F79EFBC}") = "RoomBooking.Application.Tests", "tests\RoomBooking.Application.Tests\RoomBooking.Application.Tests.csproj", "{A9AAC44E-B73D-4DAC-9EFE-C5A2A8CC0CEB}"
 EndProject
 Project("{FAE04EC0-301F-11D3-BF4B-00C04F79EFBC}") = "RoomBooking.Domain.Tests", "tests\RoomBooking.Domain.Tests\RoomBooking.Domain.Tests.csproj", "{E6DD946B-243D-48A6-8F77-929E6A54CDAD}"
+EndProject
+Project("{FAE04EC0-301F-11D3-BF4B-00C04F79EFBC}") = "RoomBooking.WebApi.Tests", "tests\RoomBooking.WebApi.Tests\RoomBooking.WebApi.Tests.csproj", "{7B3A1C2D-4E5F-4A6B-8C7D-9E0F1A2B3C4D}"
 EndProject
 Global
 	GlobalSection(SolutionConfigurationPlatforms) = preSolution
@@ -58,6 +60,10 @@ Global
 		{E6DD946B-243D-48A6-8F77-929E6A54CDAD}.Debug|Any CPU.Build.0 = Debug|Any CPU
 		{E6DD946B-243D-48A6-8F77-929E6A54CDAD}.Release|Any CPU.ActiveCfg = Release|Any CPU
 		{E6DD946B-243D-48A6-8F77-929E6A54CDAD}.Release|Any CPU.Build.0 = Release|Any CPU
+		{7B3A1C2D-4E5F-4A6B-8C7D-9E0F1A2B3C4D}.Debug|Any CPU.ActiveCfg = Debug|Any CPU
+		{7B3A1C2D-4E5F-4A6B-8C7D-9E0F1A2B3C4D}.Debug|Any CPU.Build.0 = Debug|Any CPU
+		{7B3A1C2D-4E5F-4A6B-8C7D-9E0F1A2B3C4D}.Release|Any CPU.ActiveCfg = Release|Any CPU
+		{7B3A1C2D-4E5F-4A6B-8C7D-9E0F1A2B3C4D}.Release|Any CPU.Build.0 = Release|Any CPU
 	EndGlobalSection
 	GlobalSection(NestedProjects) = preSolution
 		{892E5D4D-BC66-4CFF-A564-C606B1C9C0D4} = {EE1B3454-81E0-4088-B039-A1B234DCA189}
@@ -67,5 +73,6 @@ Global
 		{95365BF7-A2D0-429A-9695-1ADBC5C2088D} = {EE1B3454-81E0-4088-B039-A1B234DCA189}
 		{A9AAC44E-B73D-4DAC-9EFE-C5A2A8CC0CEB} = {3787A6C7-1D2E-494D-9B93-5B9356CF7276}
 		{E6DD946B-243D-48A6-8F77-929E6A54CDAD} = {3787A6C7-1D2E-494D-9B93-5B9356CF7276}
+		{7B3A1C2D-4E5F-4A6B-8C7D-9E0F1A2B3C4D} = {3787A6C7-1D2E-494D-9B93-5B9356CF7276}
 	EndGlobalSection
 EndGlobal

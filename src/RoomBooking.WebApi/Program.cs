@@ -1,25 +1,28 @@
-using RoomBooking.Application.Abstractions;
+using Microsoft.EntityFrameworkCore;
 using RoomBooking.Application.Bookings;
 using RoomBooking.Domain.Results;
-using RoomBooking.Domain.Rules;
-using RoomBooking.WebApi.Composition;
+using RoomBooking.Infrastructure;
 using RoomBooking.WebApi.Contracts;
 using RoomBooking.WebApi.ErrorMapping;
 
+
 var builder = WebApplication.CreateBuilder(args);
 
-// Временная сборка зависимостей: реализаций Infrastructure ещё нет, поэтому здесь
-// регистрируются простые in-memory-реализации. Когда участник 4 добавит
-// AddRoomBooking в Infrastructure, эти строки заменяются одним вызовом
-// builder.Services.AddRoomBooking(...).
-builder.Services.AddSingleton(BookingPolicy.CreateDefault());
-builder.Services.AddSingleton<IRoomRepository>(new DevelopmentRoomRepository(DevelopmentSeed.Rooms()));
-builder.Services.AddSingleton<IUserRepository>(new DevelopmentUserRepository(DevelopmentSeed.Users()));
-builder.Services.AddSingleton<IClock>(new DevelopmentClock());
-builder.Services.AddSingleton<INotificationSender, DevelopmentNotificationSender>();
-builder.Services.AddScoped<BookingService>();
+// Хранилище, часы, уведомления, политика и BookingService регистрируются в одном
+// месте - методом AddRoomBooking из Infrastructure.
+var connectionString = builder.Configuration.GetConnectionString("RoomBooking")
+    ?? "Data Source=roombooking.db";
+
+builder.Services.AddRoomBooking(connectionString);
 
 var app = builder.Build();
+
+// Создаём схему БД и начальные данные.
+using (var scope = app.Services.CreateScope())
+{
+    var db = scope.ServiceProvider.GetRequiredService<RoomBookingDbContext>();
+    db.Database.EnsureCreated();
+}
 
 // Необработанные исключения → 500 с общим сообщением, подробности - в лог.
 app.Use(async (context, next) =>
