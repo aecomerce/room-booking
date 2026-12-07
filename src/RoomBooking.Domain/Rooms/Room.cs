@@ -113,6 +113,29 @@ public sealed class Room
             .OrderBy(booking => booking.Slot.Start)
             .ToList();
 
+    public IReadOnlyList<TimeSlot> GetFreeSlots(TimeSlot period)
+    {
+        var occupiedSlots = FindConflicts(period, except: null)
+            .Select(booking => booking.Slot)
+            .OrderBy(slot => slot.Start);
+        var freeSlots = new List<TimeSlot>();
+        var freeStart = period.Start;
+
+        foreach (var occupied in occupiedSlots)
+        {
+            if (freeStart < occupied.Start)
+                freeSlots.Add(new TimeSlot(freeStart, occupied.Start));
+
+            if (freeStart < occupied.End)
+                freeStart = occupied.End < period.End ? occupied.End : period.End;
+        }
+
+        if (freeStart < period.End)
+            freeSlots.Add(new TimeSlot(freeStart, period.End));
+
+        return freeSlots;
+    }
+
     private BookingError? FindSeriesError(
         User user,
         IReadOnlyCollection<TimeSlot> slots,
