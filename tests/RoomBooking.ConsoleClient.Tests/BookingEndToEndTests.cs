@@ -3,6 +3,10 @@ using Microsoft.Extensions.DependencyInjection.Extensions;
 using RoomBooking.Application.Abstractions;
 using RoomBooking.Application.Bookings;
 using RoomBooking.ConsoleClient.Notifications;
+using RoomBooking.ConsoleClient.Services;
+using RoomBooking.ConsoleClient.Ui;
+using RoomBooking.Domain.Results;
+using RoomBooking.Domain.Rooms;
 using RoomBooking.Domain.Users;
 using RoomBooking.Infrastructure;
 
@@ -20,30 +24,14 @@ public class EndToEndBookingTests
     [Test]
     public void TeacherDisplacesStudentBooking_AndStudentReceivesNotification()
     {
-        var services = new ServiceCollection();
-        services.AddRoomBooking("Data Source=:memory:");
+        using var provider = BuildTestProvider(SlotStart.AddDays(-1));
 
-        // Подменяем часы для детерминированности теста и подключаем ConsoleNotificationSender
-        services.Replace(ServiceDescriptor.Singleton<IClock>(new FixedClock(SlotStart.AddDays(-1))));
-        services.Replace(ServiceDescriptor.Singleton<INotificationSender, ConsoleNotificationSender>());
-
-        using var provider = services.BuildServiceProvider();
-
-        // Инициализируем схему БД и seed-данные в памяти
-        using (var initScope = provider.CreateScope())
-        {
-            var db = initScope.ServiceProvider.GetRequiredService<RoomBookingDbContext>();
-            db.Database.EnsureCreated();
-        }
-
-        // Перехватываем вывод консоли, чтобы проверить уведомление ConsoleNotificationSender
         var originalOut = Console.Out;
         using var consoleOutput = new StringWriter();
         Console.SetOut(consoleOutput);
 
         try
         {
-            // 1. Студент бронирует аудиторию
             using (var studentScope = provider.CreateScope())
             {
                 var service = studentScope.ServiceProvider.GetRequiredService<BookingService>();
@@ -54,7 +42,6 @@ public class EndToEndBookingTests
                 Assert.That(studentResult.Displaced, Is.Empty);
             }
 
-            // 2. Преподаватель бронирует пересекающийся слот -> вытесняет студента
             using (var teacherScope = provider.CreateScope())
             {
                 var service = teacherScope.ServiceProvider.GetRequiredService<BookingService>();
@@ -66,12 +53,10 @@ public class EndToEndBookingTests
                 Assert.That(teacherResult.Displaced[0].Owner.Id, Is.EqualTo(StudentId));
             }
 
-            // 3. Проверяем, что студент получил уведомление в консоль
             var outputText = consoleOutput.ToString();
             Assert.That(outputText, Does.Contain("УВЕДОМЛЕНИЕ О ВЫТЕСНЕНИИ БРОНИ"));
             Assert.That(outputText, Does.Contain("Студент"));
 
-            // 4. Проверяем состояние в БД: осталась только бронь преподавателя
             using (var verifyScope = provider.CreateScope())
             {
                 var rooms = verifyScope.ServiceProvider.GetRequiredService<IRoomRepository>();
@@ -88,8 +73,140 @@ public class EndToEndBookingTests
         }
     }
 
+    [TestCase("")]
+    [TestCase("1\n")]
+    [TestCase("1\n4\n1\n2026-12-02\n")]
+    public void ConsoleMenu_ExitsGracefullyOnEof_WithoutInfiniteLoop(string input)
+    {
+        using var provider = BuildTestProvider(SlotStart.AddDays(-1));
+
+        var originalIn = Console.In;
+        var originalOut = Console.Out;
+        using var reader = new StringReader(input.Replace("\n", Environment.NewLine));
+        using var writer = new StringWriter();
+        Console.SetIn(reader);
+        Console.SetOut(writer);
+
+        try
+        {
+            using var scope = provider.CreateScope();
+            var menu = scope.ServiceProvider.GetRequiredService<ConsoleMenu>();
+            menu.Run();
+
+            Assert.That(writer.ToString(), Does.Contain("Выход из программы."));
+        }
+        finally
+        {
+            Console.SetIn(originalIn);
+            Console.SetOut(originalOut);
+        }
+    }
+
+    [Test]
+    public void ConsoleMenu_HidesExceptionDetailsFromUser_AndWritesToErrorLog()
+    {
+        var services = new ServiceCollection();
+        services.AddRoomBooking("Data Source=:memory:");
+        services.Replace(ServiceDescriptor.Scoped<IRoomRepository, ThrowingRoomRepository>());
+        services.AddScoped<UserDirectory>();
+
+        using var errorLog = new StringWriter();
+        services.AddScoped(sp => new ConsoleMenu(
+            sp.GetRequiredService<BookingService>(),
+            sp.GetRequiredService<UserDirectory>(),
+            errorLog));
+
+        using var provider = services.BuildServiceProvider();
+        using (var initScope = provider.CreateScope())
+        {
+            var db = initScope.ServiceProvider.GetRequiredService<RoomBookingDbContext>();
+            db.Database.EnsureCreated();
+        }
+
+        var userInput = string.Join(Environment.NewLine, ["1", "2", "0"]) + Environment.NewLine;
+
+        var originalIn = Console.In;
+        var originalOut = Console.Out;
+        using var reader = new StringReader(userInput);
+        using var userOutput = new StringWriter();
+        Console.SetIn(reader);
+        Console.SetOut(userOutput);
+
+        try
+        {
+            using var scope = provider.CreateScope();
+            var menu = scope.ServiceProvider.GetRequiredService<ConsoleMenu>();
+            menu.Run();
+
+            var displayed = userOutput.ToString();
+            var logged = errorLog.ToString();
+
+            Assert.That(displayed, Does.Contain("Произошла внутренняя ошибка при выполнении операции."));
+            Assert.That(displayed, Does.Not.Contain("Secret database failure details"));
+            Assert.That(displayed, Does.Not.Contain("ThrowingRoomRepository"));
+
+            Assert.That(logged, Does.Contain("Secret database failure details"));
+            Assert.That(logged, Does.Contain("ThrowingRoomRepository"));
+        }
+        finally
+        {
+            Console.SetIn(originalIn);
+            Console.SetOut(originalOut);
+        }
+    }
+
+    [Test]
+    public void OutsideWorkingHours_ReturnsLocalizedRussianMessage()
+    {
+        using var provider = BuildTestProvider(SlotStart.AddDays(-1));
+        using var scope = provider.CreateScope();
+        var service = scope.ServiceProvider.GetRequiredService<BookingService>();
+
+        var earlyStart = new DateTime(2026, 12, 2, 7, 0, 0);
+        var earlyEnd = new DateTime(2026, 12, 2, 9, 0, 0);
+
+        var result = service.Book(RoomId, StudentId, earlyStart, earlyEnd);
+
+        Assert.That(result.IsSuccess, Is.False);
+        Assert.That(result.Error!.Code, Is.EqualTo(BookingErrorCode.OutsideWorkingHours));
+
+        var formatted = ErrorFormatter.Format(result.Error);
+        Assert.That(formatted, Does.Contain("рабочие часы"));
+        Assert.That(formatted, Does.Contain("08:00"));
+        Assert.That(formatted, Does.Contain("22:00"));
+    }
+
+    private static ServiceProvider BuildTestProvider(DateTime currentTime)
+    {
+        var services = new ServiceCollection();
+        services.AddRoomBooking("Data Source=:memory:");
+        services.Replace(ServiceDescriptor.Singleton<IClock>(new FixedClock(currentTime)));
+        services.Replace(ServiceDescriptor.Singleton<INotificationSender, ConsoleNotificationSender>());
+        services.AddScoped<UserDirectory>();
+        services.AddScoped<ConsoleMenu>();
+
+        var provider = services.BuildServiceProvider();
+        using var initScope = provider.CreateScope();
+        var db = initScope.ServiceProvider.GetRequiredService<RoomBookingDbContext>();
+        db.Database.EnsureCreated();
+
+        return provider;
+    }
+
     private sealed class FixedClock(DateTime now) : IClock
     {
         public DateTime Now => now;
+    }
+
+    private sealed class ThrowingRoomRepository : IRoomRepository
+    {
+        public Room? FindById(Guid roomId) =>
+            throw new InvalidOperationException("Secret database failure details");
+
+        public IReadOnlyList<Room> GetAll() =>
+            throw new InvalidOperationException("Secret database failure details");
+
+        public void Save(Room room) =>
+            throw new InvalidOperationException("Secret database failure details");
     }
 }

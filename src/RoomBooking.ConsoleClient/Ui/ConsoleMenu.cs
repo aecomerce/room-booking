@@ -2,11 +2,6 @@
 using RoomBooking.ConsoleClient.Models;
 using RoomBooking.ConsoleClient.Services;
 using RoomBooking.Domain.Rooms;
-using System;
-using System.Collections.Generic;
-using System.Linq;
-using System.Text;
-using System.Threading.Tasks;
 
 namespace RoomBooking.ConsoleClient.Ui
 {
@@ -14,59 +9,61 @@ namespace RoomBooking.ConsoleClient.Ui
     {
         private readonly BookingService _bookingService;
         private readonly UserDirectory _userDirectory;
+        private readonly TextWriter _errorLog;
         private UserDto? _currentUser;
 
-        public ConsoleMenu(BookingService bookingService, UserDirectory userDirectory)
+        public ConsoleMenu(BookingService bookingService, UserDirectory userDirectory, TextWriter? errorLog = null)
         {
             _bookingService = bookingService;
             _userDirectory = userDirectory;
+            _errorLog = errorLog ?? Console.Error;
         }
 
         public void Run()
         {
             Console.WriteLine("=== Система бронирования аудиторий ===");
             if (!SelectUser())
+            {
+                Console.WriteLine("Выход из программы.");
                 return;
+            }
 
             while (true)
             {
                 PrintMenu();
                 var choice = ConsoleInput.ReadInt("Выберите действие", 0, 7);
+                if (choice is null || choice == 0)
+                {
+                    Console.WriteLine("Выход из программы.");
+                    return;
+                }
+
                 Console.WriteLine();
 
                 try
                 {
-                    switch (choice)
+                    var shouldContinue = choice.Value switch
                     {
-                        case 1:
-                            SelectUser();
-                            break;
-                        case 2:
-                            ShowRooms();
-                            break;
-                        case 3:
-                            ShowRoomSchedule();
-                            break;
-                        case 4:
-                            BookSingle();
-                            break;
-                        case 5:
-                            BookSeries();
-                            break;
-                        case 6:
-                            RescheduleBooking();
-                            break;
-                        case 7:
-                            CancelBooking();
-                            break;
-                        case 0:
-                            Console.WriteLine("Выход из программы.");
-                            return;
+                        1 => SelectUser(),
+                        2 => ShowRooms(),
+                        3 => ShowRoomSchedule(),
+                        4 => BookSingle(),
+                        5 => BookSeries(),
+                        6 => RescheduleBooking(),
+                        7 => CancelBooking(),
+                        _ => true
+                    };
+
+                    if (!shouldContinue)
+                    {
+                        Console.WriteLine("Выход из программы.");
+                        return;
                     }
                 }
                 catch (Exception ex)
                 {
-                    Console.WriteLine($"Внутренняя ошибка приложения: {ex.Message}");
+                    _errorLog.WriteLine($"[{DateTime.Now:O}] Ошибка при выполнении команды меню {choice}: {ex}");
+                    Console.WriteLine("Произошла внутренняя ошибка при выполнении операции. Попробуйте повторить действие.");
                 }
 
                 Console.WriteLine();
@@ -75,7 +72,8 @@ namespace RoomBooking.ConsoleClient.Ui
 
         private void PrintMenu()
         {
-            Console.WriteLine($"Текущий пользователь: {_currentUser!.Name} [{_currentUser.RoleLabel}]");
+            var userHeader = FormatUserLabel(_currentUser!);
+            Console.WriteLine($"Текущий пользователь: {userHeader}");
             Console.WriteLine("1. Сменить пользователя");
             Console.WriteLine("2. Список аудиторий");
             Console.WriteLine("3. Расписание аудитории на день");
@@ -85,6 +83,11 @@ namespace RoomBooking.ConsoleClient.Ui
             Console.WriteLine("7. Отменить свою бронь");
             Console.WriteLine("0. Выход");
         }
+
+        private static string FormatUserLabel(UserDto user) =>
+        user.Name.Equals(user.RoleLabel, StringComparison.OrdinalIgnoreCase)
+            ? user.Name
+            : $"{user.Name} ({user.RoleLabel})";
 
         private bool SelectUser()
         {
@@ -97,29 +100,33 @@ namespace RoomBooking.ConsoleClient.Ui
 
             Console.WriteLine("Выберите пользователя для входа:");
             for (var i = 0; i < users.Count; i++)
-                Console.WriteLine($"{i + 1}. {users[i].Name} ({users[i].RoleLabel})");
+                Console.WriteLine($"{i + 1}. {FormatUserLabel(users[i])}");
 
-            var index = ConsoleInput.ReadInt("Номер пользователя", 1, users.Count) - 1;
-            _currentUser = users[index];
-            Console.WriteLine($"Вы вошли как: {_currentUser.Name} [{_currentUser.RoleLabel}]");
+            var choice = ConsoleInput.ReadInt("Номер пользователя", 1, users.Count);
+            if (choice is null)
+                return false;
+
+            _currentUser = users[choice.Value - 1];
+            Console.WriteLine($"Вы вошли как: {FormatUserLabel(_currentUser)}");
             return true;
         }
 
-        private void ShowRooms()
+        private bool ShowRooms()
         {
             var rooms = _bookingService.GetRooms().Select(RoomDto.FromDomain).ToList();
             Console.WriteLine("Доступные аудитории:");
             for (var i = 0; i < rooms.Count; i++)
                 Console.WriteLine($"{i + 1}. {rooms[i].Name} (вместимость: {rooms[i].Capacity} чел.)");
+            return true;
         }
 
-        private Room? PickRoom()
+        private (bool Completed, Room? Room) PickRoom()
         {
             var rooms = _bookingService.GetRooms();
             if (rooms.Count == 0)
             {
                 Console.WriteLine("Аудитории не найдены.");
-                return null;
+                return (true, null);
             }
 
             for (var i = 0; i < rooms.Count; i++)
@@ -128,18 +135,27 @@ namespace RoomBooking.ConsoleClient.Ui
                 Console.WriteLine($"{i + 1}. {dto.Name} (вместимость: {dto.Capacity} чел.)");
             }
 
-            var index = ConsoleInput.ReadInt("Выберите номер аудитории", 1, rooms.Count) - 1;
-            return rooms[index];
+            var choice = ConsoleInput.ReadInt("Выберите номер аудитории", 1, rooms.Count);
+            if (choice is null)
+                return (false, null);
+
+            return (true, rooms[choice.Value - 1]);
         }
 
-        private void ShowRoomSchedule()
+        private bool ShowRoomSchedule()
         {
-            var room = PickRoom();
+            var (completed, room) = PickRoom();
+            if (!completed)
+                return false;
             if (room is null)
-                return;
+                return true;
 
             var date = ConsoleInput.ReadDate("Введите дату");
-            PrintBookingsForDay(room, date);
+            if (date is null)
+                return false;
+
+            PrintBookingsForDay(room, date.Value);
+            return true;
         }
 
         private void PrintBookingsForDay(Room room, DateOnly date)
@@ -158,122 +174,176 @@ namespace RoomBooking.ConsoleClient.Ui
             for (var i = 0; i < bookings.Count; i++)
             {
                 var b = bookings[i];
+                var ownerLabel = b.OwnerName.Equals(b.OwnerRoleLabel, StringComparison.OrdinalIgnoreCase)
+                    ? b.OwnerName
+                    : $"{b.OwnerName} ({b.OwnerRoleLabel})";
                 var mark = b.IsMine ? " [МОЯ БРОНЬ]" : string.Empty;
-                Console.WriteLine($"  {i + 1}. {b.Start:HH:mm}–{b.End:HH:mm} | {b.OwnerName} ({b.OwnerRoleLabel}){mark}");
+                Console.WriteLine($"  {i + 1}. {b.Start:HH:mm}–{b.End:HH:mm} | {ownerLabel}{mark}");
             }
         }
 
-        private void BookSingle()
+        private bool BookSingle()
         {
-            var room = PickRoom();
+            var (completed, room) = PickRoom();
+            if (!completed)
+                return false;
             if (room is null)
-                return;
+                return true;
 
             var date = ConsoleInput.ReadDate("Дата бронирования");
-            var startTime = ConsoleInput.ReadTime("Время начала");
-            var endTime = ConsoleInput.ReadTime("Время окончания");
+            if (date is null)
+                return false;
 
-            var start = date.ToDateTime(startTime);
-            var end = date.ToDateTime(endTime);
+            var startTime = ConsoleInput.ReadTime("Время начала");
+            if (startTime is null)
+                return false;
+
+            var endTime = ConsoleInput.ReadTime("Время окончания");
+            if (endTime is null)
+                return false;
+
+            var start = date.Value.ToDateTime(startTime.Value);
+            var end = date.Value.ToDateTime(endTime.Value);
 
             var result = _bookingService.Book(room.Id, _currentUser!.Id, start, end);
             if (!result.IsSuccess)
             {
                 Console.WriteLine(ErrorFormatter.Format(result.Error!));
-                return;
+                return true;
             }
 
             Console.WriteLine($"Успешно забронировано: {room.Name}, {start:dd.MM.yyyy HH:mm}–{end:HH:mm}.");
+            return true;
         }
 
-        private void BookSeries()
+        private bool BookSeries()
         {
-            var room = PickRoom();
+            var (completed, room) = PickRoom();
+            if (!completed)
+                return false;
             if (room is null)
-                return;
+                return true;
 
             var date = ConsoleInput.ReadDate("Дата первой брони");
+            if (date is null)
+                return false;
+
             var startTime = ConsoleInput.ReadTime("Время начала");
+            if (startTime is null)
+                return false;
+
             var endTime = ConsoleInput.ReadTime("Время окончания");
+            if (endTime is null)
+                return false;
+
             var weeks = ConsoleInput.ReadInt("Количество недель", 1, 52);
+            if (weeks is null)
+                return false;
 
-            var start = date.ToDateTime(startTime);
-            var end = date.ToDateTime(endTime);
+            var start = date.Value.ToDateTime(startTime.Value);
+            var end = date.Value.ToDateTime(endTime.Value);
 
-            var result = _bookingService.BookWeekly(room.Id, _currentUser!.Id, start, end, weeks);
+            var result = _bookingService.BookWeekly(room.Id, _currentUser!.Id, start, end, weeks.Value);
             if (!result.IsSuccess)
             {
                 Console.WriteLine(ErrorFormatter.Format(result.Error!));
-                return;
+                return true;
             }
 
             Console.WriteLine($"Серия успешно создана ({result.Created.Count} нед.) для «{room.Name}».");
+            return true;
         }
 
-        private void RescheduleBooking()
+        private bool RescheduleBooking()
         {
-            var room = PickRoom();
+            var (completed, room) = PickRoom();
+            if (!completed)
+                return false;
             if (room is null)
-                return;
+                return true;
 
             var date = ConsoleInput.ReadDate("Дата текущей брони");
-            var bookings = room.GetBookingsOn(date);
+            if (date is null)
+                return false;
+
+            var bookings = room.GetBookingsOn(date.Value);
             if (bookings.Count == 0)
             {
                 Console.WriteLine("На эту дату броней нет.");
-                return;
+                return true;
             }
 
-            PrintBookingsForDay(room, date);
-            var index = ConsoleInput.ReadInt("Выберите номер брони для переноса", 1, bookings.Count) - 1;
-            var selected = bookings[index];
+            PrintBookingsForDay(room, date.Value);
+            var choice = ConsoleInput.ReadInt("Выберите номер брони для переноса", 1, bookings.Count);
+            if (choice is null)
+                return false;
+
+            var selected = bookings[choice.Value - 1];
 
             var newDate = ConsoleInput.ReadDate("Новая дата");
+            if (newDate is null)
+                return false;
+
             var newStartTime = ConsoleInput.ReadTime("Новое время начала");
+            if (newStartTime is null)
+                return false;
+
             var newEndTime = ConsoleInput.ReadTime("Новое время окончания");
+            if (newEndTime is null)
+                return false;
 
             var result = _bookingService.Reschedule(
                 room.Id,
                 selected.Id,
                 _currentUser!.Id,
-                newDate.ToDateTime(newStartTime),
-                newDate.ToDateTime(newEndTime));
+                newDate.Value.ToDateTime(newStartTime.Value),
+                newDate.Value.ToDateTime(newEndTime.Value));
 
             if (!result.IsSuccess)
             {
                 Console.WriteLine(ErrorFormatter.Format(result.Error!));
-                return;
+                return true;
             }
 
             Console.WriteLine("Бронь успешно перенесена.");
+            return true;
         }
 
-        private void CancelBooking()
+        private bool CancelBooking()
         {
-            var room = PickRoom();
+            var (completed, room) = PickRoom();
+            if (!completed)
+                return false;
             if (room is null)
-                return;
+                return true;
 
             var date = ConsoleInput.ReadDate("Дата брони для отмены");
-            var bookings = room.GetBookingsOn(date);
+            if (date is null)
+                return false;
+
+            var bookings = room.GetBookingsOn(date.Value);
             if (bookings.Count == 0)
             {
                 Console.WriteLine("На эту дату броней нет.");
-                return;
+                return true;
             }
 
-            PrintBookingsForDay(room, date);
-            var index = ConsoleInput.ReadInt("Выберите номер брони для отмены", 1, bookings.Count) - 1;
-            var selected = bookings[index];
+            PrintBookingsForDay(room, date.Value);
+            var choice = ConsoleInput.ReadInt("Выберите номер брони для отмены", 1, bookings.Count);
+            if (choice is null)
+                return false;
+
+            var selected = bookings[choice.Value - 1];
 
             var result = _bookingService.Cancel(room.Id, selected.Id, _currentUser!.Id);
             if (!result.IsSuccess)
             {
                 Console.WriteLine(ErrorFormatter.Format(result.Error!));
-                return;
+                return true;
             }
 
             Console.WriteLine("Бронь успешно отменена.");
+            return true;
         }
     }
 }

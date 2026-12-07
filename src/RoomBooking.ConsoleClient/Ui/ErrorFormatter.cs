@@ -1,9 +1,4 @@
 ﻿using RoomBooking.Domain.Results;
-using System;
-using System.Collections.Generic;
-using System.Linq;
-using System.Text;
-using System.Threading.Tasks;
 
 namespace RoomBooking.ConsoleClient.Ui
 {
@@ -16,12 +11,13 @@ namespace RoomBooking.ConsoleClient.Ui
                 BookingErrorCode.InPast => "Ошибка: нельзя забронировать или перенести на время, которое уже прошло.",
                 BookingErrorCode.TooLong => "Ошибка: превышена максимальная длительность брони (не более 3 часов).",
                 BookingErrorCode.WeekendNotAllowed => "Ошибка: студенты не могут бронировать аудитории на субботу и воскресенье.",
+                BookingErrorCode.OutsideWorkingHours => "Ошибка: бронирование возможно только в рабочие часы (с 08:00 до 22:00 в пределах одного дня).",
                 BookingErrorCode.Overlap => "Ошибка: выбранное время уже занято бронью, которую нельзя вытеснить.",
                 BookingErrorCode.BookingNotFound => "Ошибка: указанная бронь не найдена.",
                 BookingErrorCode.NotOwner => "Ошибка: изменять или отменять можно только свои брони.",
                 BookingErrorCode.RoomNotFound => "Ошибка: выбранная аудитория не найдена.",
                 BookingErrorCode.UserNotFound => "Ошибка: пользователь не найден.",
-                _ => $"Отказ операции: {error.Message}"
+                _ => "Ошибка: операция отклонена из-за нарушения правил бронирования."
             };
     }
 }
