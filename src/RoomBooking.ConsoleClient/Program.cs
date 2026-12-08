@@ -1,22 +1,32 @@
 using Microsoft.Extensions.DependencyInjection;
 using RoomBooking.Application.Abstractions;
 using RoomBooking.Application.Bookings;
+using RoomBooking.ConsoleClient.Logging;
 using RoomBooking.ConsoleClient.Notifications;
 using RoomBooking.ConsoleClient.Services;
 using RoomBooking.ConsoleClient.Ui;
 using RoomBooking.Infrastructure;
+using System.Text;
+
+Console.InputEncoding = Encoding.UTF8;
+Console.OutputEncoding = Encoding.UTF8;
+
+var connectionString = Environment.GetEnvironmentVariable("ROOMBOOKING_CONNECTION_STRING")
+    ?? "Data Source=roombooking.db";
+var errorLogPath = Environment.GetEnvironmentVariable("ROOMBOOKING_ERROR_LOG")
+    ?? "roombooking-errors.log";
+
+var errorLogger = new FileErrorLogger(errorLogPath);
 
 try
 {
     var services = new ServiceCollection();
 
-    services.AddRoomBooking("Data Source=roombooking.db");
+    services.AddRoomBooking(connectionString);
     services.AddSingleton<INotificationSender, ConsoleNotificationSender>();
+    services.AddSingleton(errorLogger);
     services.AddScoped<UserDirectory>();
-    services.AddScoped(sp => new ConsoleMenu(
-        sp.GetRequiredService<BookingService>(),
-        sp.GetRequiredService<UserDirectory>(),
-        Console.Error));
+    services.AddScoped<ConsoleMenu>();
 
     using var provider = services.BuildServiceProvider();
     using (var initScope = provider.CreateScope())
@@ -31,7 +41,7 @@ try
 }
 catch (Exception ex)
 {
-    Console.Error.WriteLine($"[{DateTime.Now:O}] Критическая ошибка при запуске приложения: {ex}");
-    Console.WriteLine("Не удалось запустить приложение из-за внутренней ошибки. Проверьте конфигурацию и повторите попытку.");
+    errorLogger.Log("Критическая ошибка при запуске приложения", ex);
+    Console.WriteLine("Не удалось запустить приложение из-за внутренней ошибки. Проверьте настройки подключения и повторите попытку.");
     Environment.ExitCode = 1;
 }

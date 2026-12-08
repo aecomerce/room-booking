@@ -2,6 +2,7 @@
 using Microsoft.Extensions.DependencyInjection.Extensions;
 using RoomBooking.Application.Abstractions;
 using RoomBooking.Application.Bookings;
+using RoomBooking.ConsoleClient.Logging;
 using RoomBooking.ConsoleClient.Notifications;
 using RoomBooking.ConsoleClient.Services;
 using RoomBooking.ConsoleClient.Ui;
@@ -9,6 +10,8 @@ using RoomBooking.Domain.Results;
 using RoomBooking.Domain.Rooms;
 using RoomBooking.Domain.Users;
 using RoomBooking.Infrastructure;
+using System.Diagnostics;
+using System.Text;
 
 namespace RoomBooking.ConsoleClient.Tests;
 
@@ -103,55 +106,113 @@ public class EndToEndBookingTests
     }
 
     [Test]
-    public void ConsoleMenu_HidesExceptionDetailsFromUser_AndWritesToErrorLog()
+    public void ConsoleMenu_HidesExceptionDetailsFromTerminal_AndWritesToLogFile()
     {
-        var services = new ServiceCollection();
-        services.AddRoomBooking("Data Source=:memory:");
-        services.Replace(ServiceDescriptor.Scoped<IRoomRepository, ThrowingRoomRepository>());
-        services.AddScoped<UserDirectory>();
-
-        using var errorLog = new StringWriter();
-        services.AddScoped(sp => new ConsoleMenu(
-            sp.GetRequiredService<BookingService>(),
-            sp.GetRequiredService<UserDirectory>(),
-            errorLog));
-
-        using var provider = services.BuildServiceProvider();
-        using (var initScope = provider.CreateScope())
-        {
-            var db = initScope.ServiceProvider.GetRequiredService<RoomBookingDbContext>();
-            db.Database.EnsureCreated();
-        }
-
-        var userInput = string.Join(Environment.NewLine, ["1", "2", "0"]) + Environment.NewLine;
-
-        var originalIn = Console.In;
-        var originalOut = Console.Out;
-        using var reader = new StringReader(userInput);
-        using var userOutput = new StringWriter();
-        Console.SetIn(reader);
-        Console.SetOut(userOutput);
+        var tempLogPath = Path.Combine(Path.GetTempPath(), $"rb-menu-err-{Guid.NewGuid():N}.log");
 
         try
         {
-            using var scope = provider.CreateScope();
-            var menu = scope.ServiceProvider.GetRequiredService<ConsoleMenu>();
-            menu.Run();
+            var services = new ServiceCollection();
+            services.AddRoomBooking("Data Source=:memory:");
+            services.Replace(ServiceDescriptor.Scoped<IRoomRepository, ThrowingRoomRepository>());
+            services.AddSingleton(new FileErrorLogger(tempLogPath));
+            services.AddScoped<UserDirectory>();
+            services.AddScoped<ConsoleMenu>();
 
-            var displayed = userOutput.ToString();
-            var logged = errorLog.ToString();
+            using var provider = services.BuildServiceProvider();
+            using (var initScope = provider.CreateScope())
+            {
+                var db = initScope.ServiceProvider.GetRequiredService<RoomBookingDbContext>();
+                db.Database.EnsureCreated();
+            }
 
-            Assert.That(displayed, Does.Contain("Произошла внутренняя ошибка при выполнении операции."));
-            Assert.That(displayed, Does.Not.Contain("Secret database failure details"));
-            Assert.That(displayed, Does.Not.Contain("ThrowingRoomRepository"));
+            var userInput = string.Join(Environment.NewLine, ["1", "2", "0"]) + Environment.NewLine;
 
-            Assert.That(logged, Does.Contain("Secret database failure details"));
-            Assert.That(logged, Does.Contain("ThrowingRoomRepository"));
+            var originalIn = Console.In;
+            var originalOut = Console.Out;
+            var originalErr = Console.Error;
+            using var reader = new StringReader(userInput);
+            using var userOutput = new StringWriter();
+            using var errOutput = new StringWriter();
+            Console.SetIn(reader);
+            Console.SetOut(userOutput);
+            Console.SetError(errOutput);
+
+            try
+            {
+                using var scope = provider.CreateScope();
+                var menu = scope.ServiceProvider.GetRequiredService<ConsoleMenu>();
+                menu.Run();
+
+                var displayed = userOutput.ToString();
+                var stdErr = errOutput.ToString();
+
+                Assert.That(displayed, Does.Contain("Произошла внутренняя ошибка при выполнении операции."));
+                Assert.That(displayed, Does.Not.Contain("Secret database failure details"));
+                Assert.That(displayed, Does.Not.Contain("ThrowingRoomRepository"));
+                Assert.That(stdErr, Is.Empty);
+            }
+            finally
+            {
+                Console.SetIn(originalIn);
+                Console.SetOut(originalOut);
+                Console.SetError(originalErr);
+            }
+
+            Assert.That(File.Exists(tempLogPath), Is.True);
+            var logContent = File.ReadAllText(tempLogPath, Encoding.UTF8);
+            Assert.That(logContent, Does.Contain("Secret database failure details"));
+            Assert.That(logContent, Does.Contain("ThrowingRoomRepository"));
         }
         finally
         {
-            Console.SetIn(originalIn);
-            Console.SetOut(originalOut);
+            if (File.Exists(tempLogPath))
+                File.Delete(tempLogPath);
+        }
+    }
+
+    [Test]
+    public void RealConsoleProcess_OnStartupError_PrintsUtf8FriendlyMessage_ExitsWithCode1_AndLogsDetails()
+    {
+        var tempLogPath = Path.Combine(Path.GetTempPath(), $"rb-startup-err-{Guid.NewGuid():N}.log");
+        var clientDllPath = typeof(ConsoleMenu).Assembly.Location;
+
+        try
+        {
+            var startInfo = new ProcessStartInfo
+            {
+                FileName = "dotnet",
+                Arguments = $"\"{clientDllPath}\"",
+                RedirectStandardOutput = true,
+                RedirectStandardError = true,
+                StandardOutputEncoding = Encoding.UTF8,
+                StandardErrorEncoding = Encoding.UTF8,
+                UseShellExecute = false,
+                CreateNoWindow = true
+            };
+
+            startInfo.Environment["ROOMBOOKING_CONNECTION_STRING"] = "InvalidConnectionOption=BrokenValue";
+            startInfo.Environment["ROOMBOOKING_ERROR_LOG"] = tempLogPath;
+
+            using var process = Process.Start(startInfo)!;
+            var stdout = process.StandardOutput.ReadToEnd();
+            var stderr = process.StandardError.ReadToEnd();
+            process.WaitForExit(15000);
+
+            Assert.That(process.ExitCode, Is.EqualTo(1));
+            Assert.That(stdout, Does.Contain("Не удалось запустить приложение из-за внутренней ошибки."));
+            Assert.That(stdout, Does.Not.Contain("ArgumentException"));
+            Assert.That(stdout, Does.Not.Contain("InvalidConnectionOption"));
+            Assert.That(stderr, Is.Empty);
+
+            Assert.That(File.Exists(tempLogPath), Is.True);
+            var logContent = File.ReadAllText(tempLogPath, Encoding.UTF8);
+            Assert.That(logContent, Does.Contain("invalidconnectionoption"));
+        }
+        finally
+        {
+            if (File.Exists(tempLogPath))
+                File.Delete(tempLogPath);
         }
     }
 
@@ -178,10 +239,12 @@ public class EndToEndBookingTests
 
     private static ServiceProvider BuildTestProvider(DateTime currentTime)
     {
+        var tempLogPath = Path.Combine(Path.GetTempPath(), $"rb-test-{Guid.NewGuid():N}.log");
         var services = new ServiceCollection();
         services.AddRoomBooking("Data Source=:memory:");
         services.Replace(ServiceDescriptor.Singleton<IClock>(new FixedClock(currentTime)));
         services.Replace(ServiceDescriptor.Singleton<INotificationSender, ConsoleNotificationSender>());
+        services.AddSingleton(new FileErrorLogger(tempLogPath));
         services.AddScoped<UserDirectory>();
         services.AddScoped<ConsoleMenu>();
 

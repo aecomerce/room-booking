@@ -2,6 +2,7 @@
 using RoomBooking.ConsoleClient.Models;
 using RoomBooking.ConsoleClient.Services;
 using RoomBooking.Domain.Rooms;
+using RoomBooking.ConsoleClient.Logging;
 
 namespace RoomBooking.ConsoleClient.Ui
 {
@@ -9,14 +10,14 @@ namespace RoomBooking.ConsoleClient.Ui
     {
         private readonly BookingService _bookingService;
         private readonly UserDirectory _userDirectory;
-        private readonly TextWriter _errorLog;
+        private readonly FileErrorLogger _errorLogger;
         private UserDto? _currentUser;
 
-        public ConsoleMenu(BookingService bookingService, UserDirectory userDirectory, TextWriter? errorLog = null)
+        public ConsoleMenu(BookingService bookingService, UserDirectory userDirectory, FileErrorLogger? errorLogger = null)
         {
             _bookingService = bookingService;
             _userDirectory = userDirectory;
-            _errorLog = errorLog ?? Console.Error;
+            _errorLogger = errorLogger ?? new FileErrorLogger("roombooking-errors.log");
         }
 
         public void Run()
@@ -62,7 +63,7 @@ namespace RoomBooking.ConsoleClient.Ui
                 }
                 catch (Exception ex)
                 {
-                    _errorLog.WriteLine($"[{DateTime.Now:O}] Ошибка при выполнении команды меню {choice}: {ex}");
+                    _errorLogger.Log($"Ошибка при выполнении команды меню {choice}", ex);
                     Console.WriteLine("Произошла внутренняя ошибка при выполнении операции. Попробуйте повторить действие.");
                 }
 
