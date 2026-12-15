@@ -217,6 +217,157 @@ public class RoomTests
     }
 
     [Test]
+    public void Book_IsRejected_WhenOutsideWorkingHours()
+    {
+        var room = TestData.Room();
+
+        var result = Book(room, TestData.Student(), TestData.Wednesday(7, 8));
+
+        Assert.That(result.Error?.Code, Is.EqualTo(BookingErrorCode.OutsideWorkingHours));
+        Assert.That(room.Bookings, Is.Empty);
+    }
+
+    [Test]
+    public void BookSeries_BooksNothing_WhenOneSlotIsOutsideWorkingHours()
+    {
+        var room = TestData.Room();
+        var teacher = TestData.Teacher();
+        var existing = Book(room, TestData.Student(), TestData.Wednesday(10, 12)).Created[0];
+        var slots = new[]
+        {
+            existing.Slot,
+            TestData.Wednesday(21, 23).ShiftBy(TimeSpan.FromDays(7))
+        };
+
+        var result = BookSeries(room, teacher, slots);
+
+        Assert.That(result.Error?.Code, Is.EqualTo(BookingErrorCode.OutsideWorkingHours));
+        Assert.That(result.Created, Is.Empty);
+        Assert.That(result.Displaced, Is.Empty);
+        Assert.That(room.Bookings, Is.EqualTo(new[] { existing }));
+    }
+
+    [Test]
+    public void Reschedule_LeavesBookingUnchanged_WhenNewSlotIsOutsideWorkingHours()
+    {
+        var room = TestData.Room();
+        var teacher = TestData.Teacher();
+        var originalSlot = TestData.Wednesday(10, 12);
+        var booking = Book(room, teacher, originalSlot).Created[0];
+
+        var result = Reschedule(room, booking.Id, teacher, TestData.Wednesday(21, 23));
+
+        Assert.That(result.Error?.Code, Is.EqualTo(BookingErrorCode.OutsideWorkingHours));
+        Assert.That(room.Bookings, Is.EqualTo(new[] { booking }));
+        Assert.That(booking.Slot, Is.EqualTo(originalSlot));
+    }
+
+    [Test]
+    public void GetFreeSlots_ReturnsWholePeriod_WhenRoomHasNoBookings()
+    {
+        var room = TestData.Room();
+        var period = new TimeSlot(new DateTime(2026, 11, 28, 6, 0, 0),
+            new DateTime(2026, 11, 29, 23, 0, 0));
+
+        var freeSlots = room.GetFreeSlots(period);
+
+        Assert.That(freeSlots, Is.EqualTo(new[] { period }));
+    }
+
+    [Test]
+    public void GetFreeSlots_ReturnsMaximalGapsInOrder_WithoutChangingBookings()
+    {
+        var room = TestData.Room();
+        var teacher = TestData.Teacher();
+        var later = Book(room, teacher, TestData.Wednesday(14, 16)).Created[0];
+        var earlier = Book(room, teacher, TestData.Wednesday(10, 12)).Created[0];
+
+        var freeSlots = room.GetFreeSlots(TestData.Wednesday(9, 18));
+
+        Assert.That(freeSlots, Is.EqualTo(new[]
+        {
+            TestData.Wednesday(9, 10),
+            TestData.Wednesday(12, 14),
+            TestData.Wednesday(16, 18)
+        }));
+        Assert.That(room.Bookings, Is.EqualTo(new[] { later, earlier }));
+        Assert.That(later.Slot, Is.EqualTo(TestData.Wednesday(14, 16)));
+        Assert.That(earlier.Slot, Is.EqualTo(TestData.Wednesday(10, 12)));
+    }
+
+    [Test]
+    public void GetFreeSlots_ReturnsEmpty_WhenOneBookingCoversWholePeriod()
+    {
+        var room = TestData.Room();
+        Book(room, TestData.Teacher(), TestData.Wednesday(10, 13));
+
+        var freeSlots = room.GetFreeSlots(TestData.Wednesday(11, 12));
+
+        Assert.That(freeSlots, Is.Empty);
+    }
+
+    [Test]
+    public void GetFreeSlots_ReturnsEmpty_WhenAdjacentBookingsCoverWholePeriod()
+    {
+        var room = TestData.Room();
+        var teacher = TestData.Teacher();
+        Book(room, teacher, TestData.Wednesday(10, 12));
+        Book(room, teacher, TestData.Wednesday(12, 14));
+
+        var freeSlots = room.GetFreeSlots(TestData.Wednesday(10, 14));
+
+        Assert.That(freeSlots, Is.Empty);
+    }
+
+    [Test]
+    public void GetFreeSlots_ClipsBookingsCrossingPeriodBoundaries()
+    {
+        var roomId = Guid.NewGuid();
+        var teacher = TestData.Teacher();
+        var midnight = new DateTime(2026, 12, 2);
+        var room = new Room(roomId, "Р-401", 30, new[]
+        {
+            new Booking(Guid.NewGuid(), roomId, teacher,
+                new TimeSlot(midnight.AddHours(-1), midnight.AddHours(1))),
+            new Booking(Guid.NewGuid(), roomId, teacher, TestData.Wednesday(3, 5))
+        });
+
+        var freeSlots = room.GetFreeSlots(TestData.Wednesday(0, 4));
+
+        Assert.That(freeSlots, Is.EqualTo(new[] { TestData.Wednesday(1, 3) }));
+    }
+
+    [Test]
+    public void GetFreeSlots_IgnoresBookingsTouchingPeriodBoundaries()
+    {
+        var room = TestData.Room();
+        var teacher = TestData.Teacher();
+        Book(room, teacher, TestData.Wednesday(8, 10));
+        Book(room, teacher, TestData.Wednesday(12, 14));
+        var period = TestData.Wednesday(10, 12);
+
+        var freeSlots = room.GetFreeSlots(period);
+
+        Assert.That(freeSlots, Is.EqualTo(new[] { period }));
+    }
+
+    [Test]
+    public void GetFreeSlots_IncludesOneTickGap()
+    {
+        var room = TestData.Room();
+        var teacher = TestData.Teacher();
+        var period = TestData.Wednesday(10, 12);
+        var gapStart = period.Start.AddHours(1);
+        var gapEnd = gapStart.AddTicks(1);
+        Book(room, teacher, new TimeSlot(period.Start, gapStart));
+        Book(room, teacher, new TimeSlot(gapEnd, period.End));
+
+        var freeSlots = room.GetFreeSlots(period);
+
+        Assert.That(freeSlots, Is.EqualTo(new[] { new TimeSlot(gapStart, gapEnd) }));
+    }
+
+    [Test]
     public void Constructor_Throws_WhenBookingBelongsToAnotherRoom()
     {
         var anotherRoomId = Guid.NewGuid();

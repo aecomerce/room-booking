@@ -19,6 +19,10 @@ public sealed record BookingError(BookingErrorCode Code, string Message)
     public static BookingError WeekendNotAllowed() =>
         new(BookingErrorCode.WeekendNotAllowed, "Students cannot book rooms on weekends");
 
+    public static BookingError OutsideWorkingHours(TimeSpan opensAt, TimeSpan closesAt) =>
+        new(BookingErrorCode.OutsideWorkingHours,
+            $"Booking must be within {opensAt:hh\\:mm}–{closesAt:hh\\:mm} on a single day");
+
     public static BookingError Overlap(TimeSlot occupied) =>
         new(BookingErrorCode.Overlap,
             $"Room is occupied from {occupied.Start:g} to {occupied.End:g}");

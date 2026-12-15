@@ -1,5 +1,6 @@
 using System.Net;
 using System.Net.Http.Json;
+using System.Text;
 using System.Text.Json;
 using RoomBooking.Domain.Rooms;
 using RoomBooking.Domain.Users;
@@ -80,11 +81,63 @@ public class BookingApiTests
         Assert.That(response.StatusCode, Is.EqualTo(HttpStatusCode.Forbidden));
     }
 
+    [Test]
+    public async Task Book_ReturnsBadRequest_WhenStartMissing()
+    {
+        var response = await PostJson(
+            $"/rooms/{_room.Id}/bookings",
+            _student.Id,
+            """{ "end": "2026-12-02T11:00:00" }""");
+
+        Assert.That(response.StatusCode, Is.EqualTo(HttpStatusCode.BadRequest));
+    }
+
+    [Test]
+    public async Task Book_ReturnsBadRequest_WhenEndMissing()
+    {
+        var response = await PostJson(
+            $"/rooms/{_room.Id}/bookings",
+            _student.Id,
+            """{ "start": "2026-12-02T10:00:00" }""");
+
+        Assert.That(response.StatusCode, Is.EqualTo(HttpStatusCode.BadRequest));
+    }
+
+    [Test]
+    public async Task Book_ReturnsBadRequest_WhenWeeksIsZero()
+    {
+        var response = await PostJson(
+            $"/rooms/{_room.Id}/bookings",
+            _student.Id,
+            """{ "start": "2026-12-02T10:00:00", "end": "2026-12-02T11:00:00", "weeks": 0 }""");
+
+        Assert.That(response.StatusCode, Is.EqualTo(HttpStatusCode.BadRequest));
+    }
+
+    [Test]
+    public async Task Book_ReturnsBadRequest_WhenWeeksOverflows()
+    {
+        var response = await PostJson(
+            $"/rooms/{_room.Id}/bookings",
+            _student.Id,
+            """{ "start": "2026-12-02T10:00:00", "end": "2026-12-02T11:00:00", "weeks": 2147483647 }""");
+
+        Assert.That(response.StatusCode, Is.EqualTo(HttpStatusCode.BadRequest));
+    }
+
     private async Task<HttpResponseMessage> PostBooking(Guid roomId, Guid userId, DateTime start, DateTime end)
     {
         var request = new HttpRequestMessage(HttpMethod.Post, $"/rooms/{roomId}/bookings");
         request.Headers.Add("X-User-Id", userId.ToString());
         request.Content = JsonContent.Create(new { start, end });
+        return await _client.SendAsync(request);
+    }
+
+    private async Task<HttpResponseMessage> PostJson(string url, Guid userId, string json)
+    {
+        var request = new HttpRequestMessage(HttpMethod.Post, url);
+        request.Headers.Add("X-User-Id", userId.ToString());
+        request.Content = new StringContent(json, Encoding.UTF8, "application/json");
         return await _client.SendAsync(request);
     }
 

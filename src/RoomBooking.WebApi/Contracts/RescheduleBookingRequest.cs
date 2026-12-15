@@ -1,6 +1,6 @@
 namespace RoomBooking.WebApi.Contracts;
 
 /// <summary>
-/// Запрос на перенос брони на другой интервал.
+/// Запрос на перенос брони на другой интервал. Start и End обязательны.
 /// </summary>
-public sealed record RescheduleBookingRequest(DateTime Start, DateTime End);
+public sealed record RescheduleBookingRequest(DateTime? Start, DateTime? End);

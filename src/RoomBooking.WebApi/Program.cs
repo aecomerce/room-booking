@@ -79,14 +79,14 @@ static IResult CreateBooking(
     if (!TryGetUserId(context, out var userId, out var error))
         return error;
 
-    if (request.Weeks is < 1)
-    {
-        return Results.Json(
-            new ErrorResponse("InvalidWeeks", "Weeks must be at least 1"),
-            statusCode: StatusCodes.Status400BadRequest);
-    }
+    if (!TryValidateTimeRange(request.Start, request.End, out error))
+        return error;
 
-    var result = service.BookWeekly(roomId, userId, request.Start, request.End, request.Weeks ?? 1);
+    var weeks = request.Weeks ?? 1;
+    if (!TryValidateWeeks(weeks, request.End!.Value, out error))
+        return error;
+
+    var result = service.BookWeekly(roomId, userId, request.Start!.Value, request.End!.Value, weeks);
     if (!result.IsSuccess)
         return Error(result.Error!);
 
@@ -104,7 +104,10 @@ static IResult RescheduleBooking(
     if (!TryGetUserId(context, out var userId, out var error))
         return error;
 
-    var result = service.Reschedule(roomId, bookingId, userId, request.Start, request.End);
+    if (!TryValidateTimeRange(request.Start, request.End, out error))
+        return error;
+
+    var result = service.Reschedule(roomId, bookingId, userId, request.Start!.Value, request.End!.Value);
     if (!result.IsSuccess)
         return Error(result.Error!);
 
@@ -142,11 +145,45 @@ static bool TryGetUserId(HttpContext context, out Guid userId, out IResult error
     }
 
     userId = Guid.Empty;
-    error = Results.Json(
-        new ErrorResponse("InvalidUserId", "X-User-Id header must contain a valid user id"),
-        statusCode: StatusCodes.Status400BadRequest);
+    error = BadRequest("InvalidUserId", "X-User-Id header must contain a valid user id");
     return false;
 }
+
+static bool TryValidateTimeRange(DateTime? start, DateTime? end, out IResult error)
+{
+    if (start is null || end is null)
+    {
+        error = BadRequest("InvalidTimeRange", "start and end are required");
+        return false;
+    }
+
+    error = null!;
+    return true;
+}
+
+static bool TryValidateWeeks(int weeks, DateTime end, out IResult error)
+{
+    if (weeks < 1)
+    {
+        error = BadRequest("InvalidWeeks", "Weeks must be at least 1");
+        return false;
+    }
+
+    // Последняя дата серии (end + 7 * (weeks-1) дней) должна помещаться в DateTime,
+    // не переполняя TimeSpan в Recurrence.Weekly.
+    var maxWeeks = (int)((DateTime.MaxValue - end).TotalDays / 7) + 1;
+    if (weeks > maxWeeks)
+    {
+        error = BadRequest("InvalidWeeks", "Weeks is too large to represent the series");
+        return false;
+    }
+
+    error = null!;
+    return true;
+}
+
+static IResult BadRequest(string code, string message) =>
+    Results.Json(new ErrorResponse(code, message), statusCode: StatusCodes.Status400BadRequest);
 
 // Делает класс Program доступным для WebApplicationFactory в тестах.
 public partial class Program { }
