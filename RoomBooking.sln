@@ -22,6 +22,7 @@ EndProject
 Project("{FAE04EC0-301F-11D3-BF4B-00C04F79EFBC}") = "RoomBooking.Domain.Tests", "tests\RoomBooking.Domain.Tests\RoomBooking.Domain.Tests.csproj", "{E6DD946B-243D-48A6-8F77-929E6A54CDAD}"
 EndProject
 Project("{FAE04EC0-301F-11D3-BF4B-00C04F79EFBC}") = "RoomBooking.WebApi.Tests", "tests\RoomBooking.WebApi.Tests\RoomBooking.WebApi.Tests.csproj", "{7B3A1C2D-4E5F-4A6B-8C7D-9E0F1A2B3C4D}"
+EndProject
 Project("{FAE04EC0-301F-11D3-BF4B-00C04F79EFBC}") = "RoomBooking.Infrastructure.Tests", "tests\RoomBooking.Infrastructure.Tests\RoomBooking.Infrastructure.Tests.csproj", "{1E7098F0-58D4-4D1B-8CCB-0F96661D6398}"
 EndProject
 Project("{FAE04EC0-301F-11D3-BF4B-00C04F79EFBC}") = "RoomBooking.ConsoleClient.Tests", "tests\RoomBooking.ConsoleClient.Tests\RoomBooking.ConsoleClient.Tests.csproj", "{1ABB28FE-B0D6-48AE-9C20-F34CE0670385}"
