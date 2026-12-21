@@ -1,3 +1,5 @@
+using System.Data.Common;
+using Microsoft.Data.Sqlite;
 using Microsoft.EntityFrameworkCore;
 using RoomBooking.Domain.Users;
 
@@ -12,12 +14,56 @@ public sealed class RoomBookingDbContext : DbContext
     internal DbSet<RoomRecord> Rooms => Set<RoomRecord>();
     internal DbSet<UserRecord> Users => Set<UserRecord>();
 
+    public void InitializeUtcStorage()
+    {
+        var connection = Database.GetDbConnection();
+        var options = new SqliteConnectionStringBuilder(connection.ConnectionString);
+        var isMemory = options.Mode == SqliteOpenMode.Memory || options.DataSource == ":memory:";
+        if (!isMemory && File.Exists(connection.DataSource))
+        {
+            options.Mode = SqliteOpenMode.ReadOnly;
+            options.Pooling = false;
+            using var readOnly = new SqliteConnection(options.ConnectionString);
+            readOnly.Open();
+            ValidateUtcSchema(readOnly);
+            return;
+        }
+
+        Database.EnsureCreated();
+        Database.OpenConnection();
+        try
+        {
+            ValidateUtcSchema(connection);
+        }
+        finally
+        {
+            Database.CloseConnection();
+        }
+    }
+
+    private static void ValidateUtcSchema(DbConnection connection)
+    {
+        using var command = connection.CreateCommand();
+        command.CommandText = """
+            SELECT COUNT(*) FROM pragma_table_info('BookingRecord')
+            WHERE name IN ('StartUtcTicks', 'EndUtcTicks') AND type = 'INTEGER'
+            """;
+        if (Convert.ToInt64(command.ExecuteScalar()) != 2)
+            throw new InvalidOperationException(
+                "The SQLite database does not have the UTC schema. Configure a separate new database file.");
+    }
+
     protected override void OnModelCreating(ModelBuilder modelBuilder)
     {
         var rooms = modelBuilder.Entity<RoomRecord>();
         rooms.Property(room => room.Revision).IsConcurrencyToken();
         rooms.HasMany(room => room.Bookings).WithOne().HasForeignKey(booking => booking.RoomId);
-        modelBuilder.Entity<BookingRecord>().HasOne(booking => booking.Owner)
+        var bookings = modelBuilder.Entity<BookingRecord>();
+        bookings.Property(booking => booking.Start).HasColumnName("StartUtcTicks")
+            .HasConversion(instant => instant.Ticks, ticks => new DateTime(ticks, DateTimeKind.Utc));
+        bookings.Property(booking => booking.End).HasColumnName("EndUtcTicks")
+            .HasConversion(instant => instant.Ticks, ticks => new DateTime(ticks, DateTimeKind.Utc));
+        bookings.HasOne(booking => booking.Owner)
             .WithMany().HasForeignKey(booking => booking.OwnerId).OnDelete(DeleteBehavior.Restrict);
 
         rooms.HasData(

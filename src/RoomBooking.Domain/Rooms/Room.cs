@@ -107,9 +107,8 @@ public sealed class Room
         return OperationResult.Success();
     }
 
-    public IReadOnlyList<Booking> GetBookingsOn(DateOnly day) =>
-        _bookings
-            .Where(booking => DateOnly.FromDateTime(booking.Slot.Start) == day)
+    public IReadOnlyList<Booking> GetBookingsIn(TimeSlot period) =>
+        FindConflicts(period, except: null)
             .OrderBy(booking => booking.Slot.Start)
             .ToList();
 

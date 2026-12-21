@@ -36,10 +36,10 @@ internal sealed class FixedClock : IClock
 {
     public FixedClock(DateTime now)
     {
-        Now = now;
+        UtcNow = now;
     }
 
-    public DateTime Now { get; }
+    public DateTime UtcNow { get; }
 }
 
 internal sealed class RecordingNotificationSender : INotificationSender

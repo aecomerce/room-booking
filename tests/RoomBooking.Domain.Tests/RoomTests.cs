@@ -95,7 +95,7 @@ public class RoomTests
     public void BookSeries_BooksAllSlots_WhenAllAreFree()
     {
         var room = TestData.Room();
-        var slots = Recurrence.Weekly(TestData.Wednesday(10, 12), occurrences: 4);
+        Assert.That(Recurrence.TryWeekly(TestData.Wednesday(10, 12), 4, TestData.Calendar, out var slots), Is.Null);
 
         var result = BookSeries(room, TestData.Teacher(), slots);
 
@@ -109,7 +109,7 @@ public class RoomTests
         var room = TestData.Room();
         var thirdWeek = TestData.Wednesday(10, 12).ShiftBy(TimeSpan.FromDays(14));
         Book(room, TestData.Teacher(), thirdWeek);
-        var slots = Recurrence.Weekly(TestData.Wednesday(10, 12), occurrences: 4);
+        Assert.That(Recurrence.TryWeekly(TestData.Wednesday(10, 12), 4, TestData.Calendar, out var slots), Is.Null);
 
         var result = BookSeries(room, TestData.Teacher(), slots);
 
@@ -203,14 +203,14 @@ public class RoomTests
     }
 
     [Test]
-    public void GetBookingsOn_ReturnsOnlyThatDay_OrderedByStart()
+    public void GetBookingsIn_ReturnsOnlyThatDay_OrderedByStart()
     {
         var room = TestData.Room();
         Book(room, TestData.Teacher(), TestData.Wednesday(14, 16));
         Book(room, TestData.Teacher(), TestData.Wednesday(10, 12));
         Book(room, TestData.Teacher(), TestData.Wednesday(10, 12).ShiftBy(TimeSpan.FromDays(1)));
 
-        var bookings = room.GetBookingsOn(new DateOnly(2026, 12, 2));
+        var bookings = room.GetBookingsIn(TestData.Calendar.GetDayPeriod(new DateOnly(2026, 12, 2))!);
 
         Assert.That(bookings.Count, Is.EqualTo(2));
         Assert.That(bookings[0].Slot, Is.EqualTo(TestData.Wednesday(10, 12)));
@@ -266,8 +266,8 @@ public class RoomTests
     public void GetFreeSlots_ReturnsWholePeriod_WhenRoomHasNoBookings()
     {
         var room = TestData.Room();
-        var period = new TimeSlot(new DateTime(2026, 11, 28, 6, 0, 0),
-            new DateTime(2026, 11, 29, 23, 0, 0));
+        var period = new TimeSlot(TestData.Local(2026, 11, 28, 6),
+            TestData.Local(2026, 11, 29, 23));
 
         var freeSlots = room.GetFreeSlots(period);
 
@@ -324,7 +324,7 @@ public class RoomTests
     {
         var roomId = Guid.NewGuid();
         var teacher = TestData.Teacher();
-        var midnight = new DateTime(2026, 12, 2);
+        var midnight = TestData.Local(2026, 12, 2);
         var room = new Room(roomId, "Р-401", 30, new[]
         {
             new Booking(Guid.NewGuid(), roomId, teacher,

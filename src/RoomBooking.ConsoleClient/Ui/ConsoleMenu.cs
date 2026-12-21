@@ -2,6 +2,7 @@
 using RoomBooking.ConsoleClient.Models;
 using RoomBooking.ConsoleClient.Services;
 using RoomBooking.Domain.Rooms;
+using RoomBooking.Domain.Scheduling;
 using RoomBooking.ConsoleClient.Logging;
 
 namespace RoomBooking.ConsoleClient.Ui
@@ -11,18 +12,22 @@ namespace RoomBooking.ConsoleClient.Ui
         private readonly BookingService _bookingService;
         private readonly UserDirectory _userDirectory;
         private readonly FileErrorLogger _errorLogger;
+        private readonly UniversityCalendar _calendar;
         private UserDto? _currentUser;
 
-        public ConsoleMenu(BookingService bookingService, UserDirectory userDirectory, FileErrorLogger? errorLogger = null)
+        public ConsoleMenu(BookingService bookingService, UserDirectory userDirectory,
+            UniversityCalendar calendar, FileErrorLogger? errorLogger = null)
         {
             _bookingService = bookingService;
             _userDirectory = userDirectory;
+            _calendar = calendar;
             _errorLogger = errorLogger ?? new FileErrorLogger("roombooking-errors.log");
         }
 
         public void Run()
         {
             Console.WriteLine("=== Система бронирования аудиторий ===");
+            Console.WriteLine($"Время университета ({_calendar.TimeZoneId})");
             if (!SelectUser())
             {
                 Console.WriteLine("Выход из программы.");
@@ -155,14 +160,17 @@ namespace RoomBooking.ConsoleClient.Ui
             if (date is null)
                 return false;
 
-            PrintBookingsForDay(room, date.Value);
+            PrintBookingsForDay(room, date.Value, GetSchedule(room, date.Value));
             return true;
         }
 
-        private void PrintBookingsForDay(Room room, DateOnly date)
+        private IReadOnlyList<Booking> GetSchedule(Room room, DateOnly date) =>
+            _bookingService.GetSchedule(room.Id, date) ?? Array.Empty<Booking>();
+
+        private void PrintBookingsForDay(Room room, DateOnly date, IReadOnlyList<Booking> schedule)
         {
-            var bookings = room.GetBookingsOn(date)
-                .Select(b => BookingDto.FromDomain(b, _currentUser!.Id))
+            var bookings = schedule
+                .Select(b => BookingDto.FromDomain(b, _currentUser!.Id, _calendar))
                 .ToList();
 
             Console.WriteLine($"Расписание для «{room.Name}» на {date:dd.MM.yyyy}:");
@@ -203,8 +211,8 @@ namespace RoomBooking.ConsoleClient.Ui
             if (endTime is null)
                 return false;
 
-            var start = date.Value.ToDateTime(startTime.Value);
-            var end = date.Value.ToDateTime(endTime.Value);
+            if (!TryGetUtcRange(date.Value, startTime.Value, endTime.Value, out var start, out var end))
+                return true;
 
             var result = _bookingService.Book(room.Id, _currentUser!.Id, start, end);
             if (!result.IsSuccess)
@@ -213,7 +221,7 @@ namespace RoomBooking.ConsoleClient.Ui
                 return true;
             }
 
-            Console.WriteLine($"Успешно забронировано: {room.Name}, {start:dd.MM.yyyy HH:mm}–{end:HH:mm}.");
+            Console.WriteLine($"Успешно забронировано: {room.Name}, {date:dd.MM.yyyy} {startTime:HH:mm}–{endTime:HH:mm}.");
             return true;
         }
 
@@ -241,8 +249,8 @@ namespace RoomBooking.ConsoleClient.Ui
             if (weeks is null)
                 return false;
 
-            var start = date.Value.ToDateTime(startTime.Value);
-            var end = date.Value.ToDateTime(endTime.Value);
+            if (!TryGetUtcRange(date.Value, startTime.Value, endTime.Value, out var start, out var end))
+                return true;
 
             var result = _bookingService.BookWeekly(room.Id, _currentUser!.Id, start, end, weeks.Value);
             if (!result.IsSuccess)
@@ -267,14 +275,14 @@ namespace RoomBooking.ConsoleClient.Ui
             if (date is null)
                 return false;
 
-            var bookings = room.GetBookingsOn(date.Value);
+            var bookings = GetSchedule(room, date.Value);
             if (bookings.Count == 0)
             {
                 Console.WriteLine("На эту дату броней нет.");
                 return true;
             }
 
-            PrintBookingsForDay(room, date.Value);
+            PrintBookingsForDay(room, date.Value, bookings);
             var choice = ConsoleInput.ReadInt("Выберите номер брони для переноса", 1, bookings.Count);
             if (choice is null)
                 return false;
@@ -293,12 +301,10 @@ namespace RoomBooking.ConsoleClient.Ui
             if (newEndTime is null)
                 return false;
 
-            var result = _bookingService.Reschedule(
-                room.Id,
-                selected.Id,
-                _currentUser!.Id,
-                newDate.Value.ToDateTime(newStartTime.Value),
-                newDate.Value.ToDateTime(newEndTime.Value));
+            if (!TryGetUtcRange(newDate.Value, newStartTime.Value, newEndTime.Value, out var start, out var end))
+                return true;
+
+            var result = _bookingService.Reschedule(room.Id, selected.Id, _currentUser!.Id, start, end);
 
             if (!result.IsSuccess)
             {
@@ -308,6 +314,18 @@ namespace RoomBooking.ConsoleClient.Ui
 
             Console.WriteLine("Бронь успешно перенесена.");
             return true;
+        }
+
+        private bool TryGetUtcRange(DateOnly date, TimeOnly start, TimeOnly end,
+            out DateTime utcStart, out DateTime utcEnd)
+        {
+            var validStart = _calendar.TryToUtc(date.ToDateTime(start), out utcStart);
+            var validEnd = _calendar.TryToUtc(date.ToDateTime(end), out utcEnd);
+            if (validStart && validEnd)
+                return true;
+
+            Console.WriteLine("Ошибка: местное время неоднозначно, не существует или выходит за допустимый диапазон.");
+            return false;
         }
 
         private bool CancelBooking()
@@ -322,14 +340,14 @@ namespace RoomBooking.ConsoleClient.Ui
             if (date is null)
                 return false;
 
-            var bookings = room.GetBookingsOn(date.Value);
+            var bookings = GetSchedule(room, date.Value);
             if (bookings.Count == 0)
             {
                 Console.WriteLine("На эту дату броней нет.");
                 return true;
             }
 
-            PrintBookingsForDay(room, date.Value);
+            PrintBookingsForDay(room, date.Value, bookings);
             var choice = ConsoleInput.ReadInt("Выберите номер брони для отмены", 1, bookings.Count);
             if (choice is null)
                 return false;

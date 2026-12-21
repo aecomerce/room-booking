@@ -10,11 +10,11 @@ public static class BookingErrorMapper
 {
     public static int ToStatusCode(BookingErrorCode code) => code switch
     {
-        BookingErrorCode.InvalidTimeRange => StatusCodes.Status400BadRequest,
+        BookingErrorCode.InvalidWeeks or BookingErrorCode.InvalidTimeRange => StatusCodes.Status400BadRequest,
         BookingErrorCode.InPast => StatusCodes.Status422UnprocessableEntity,
         BookingErrorCode.TooLong => StatusCodes.Status422UnprocessableEntity,
         BookingErrorCode.WeekendNotAllowed => StatusCodes.Status422UnprocessableEntity,
-        BookingErrorCode.OutsideWorkingHours => StatusCodes.Status422UnprocessableEntity,
+        BookingErrorCode.InvalidLocalTime or BookingErrorCode.OutsideWorkingHours => StatusCodes.Status422UnprocessableEntity,
         BookingErrorCode.Overlap => StatusCodes.Status409Conflict,
         BookingErrorCode.NotOwner => StatusCodes.Status403Forbidden,
         BookingErrorCode.BookingNotFound or

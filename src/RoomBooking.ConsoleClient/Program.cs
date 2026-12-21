@@ -12,7 +12,7 @@ Console.InputEncoding = Encoding.UTF8;
 Console.OutputEncoding = Encoding.UTF8;
 
 var connectionString = Environment.GetEnvironmentVariable("ROOMBOOKING_CONNECTION_STRING")
-    ?? "Data Source=roombooking.db";
+    ?? DependencyInjection.DefaultConnectionString;
 var errorLogPath = Environment.GetEnvironmentVariable("ROOMBOOKING_ERROR_LOG")
     ?? "roombooking-errors.log";
 
@@ -22,7 +22,9 @@ try
 {
     var services = new ServiceCollection();
 
-    services.AddRoomBooking(connectionString);
+    services.AddRoomBooking(connectionString,
+        Environment.GetEnvironmentVariable(DependencyInjection.TimeZoneConfigurationKey.Replace(":", "__"))
+        ?? Environment.GetEnvironmentVariable(DependencyInjection.TimeZoneConfigurationKey));
     services.AddSingleton<INotificationSender, ConsoleNotificationSender>();
     services.AddSingleton(errorLogger);
     services.AddScoped<UserDirectory>();
@@ -32,7 +34,7 @@ try
     using (var initScope = provider.CreateScope())
     {
         var db = initScope.ServiceProvider.GetRequiredService<RoomBookingDbContext>();
-        db.Database.EnsureCreated();
+        db.InitializeUtcStorage();
     }
 
     using var scope = provider.CreateScope();

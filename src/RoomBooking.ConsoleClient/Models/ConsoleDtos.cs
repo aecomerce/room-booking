@@ -1,4 +1,5 @@
 ﻿using RoomBooking.Domain.Rooms;
+using RoomBooking.Domain.Scheduling;
 using RoomBooking.Domain.Users;
 
 namespace RoomBooking.ConsoleClient.Models
@@ -25,13 +26,13 @@ namespace RoomBooking.ConsoleClient.Models
         DateTime End,
         bool IsMine)
     {
-        public static BookingDto FromDomain(Booking booking, Guid currentUserId) =>
+        public static BookingDto FromDomain(Booking booking, Guid currentUserId, UniversityCalendar calendar) =>
             new(
                 booking.Id,
                 booking.Owner.Name,
                 booking.Owner.Role == UserRole.Teacher ? "Преподаватель" : "Студент",
-                booking.Slot.Start,
-                booking.Slot.End,
+                calendar.ToLocal(booking.Slot.Start),
+                calendar.ToLocal(booking.Slot.End),
                 booking.Owner.Id == currentUserId);
     }
 }

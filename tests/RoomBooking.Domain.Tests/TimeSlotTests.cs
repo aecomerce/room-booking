@@ -32,7 +32,7 @@ public class TimeSlotTests
     [Test]
     public void Constructor_Throws_WhenEndIsNotAfterStart()
     {
-        var moment = new DateTime(2026, 12, 2, 10, 0, 0);
+        var moment = TestData.Local(2026, 12, 2, 10);
 
         Assert.Throws<ArgumentException>(() => _ = new TimeSlot(moment, moment));
     }
@@ -40,7 +40,7 @@ public class TimeSlotTests
     [Test]
     public void TryCreate_ReturnsNull_WhenEndIsBeforeStart()
     {
-        var start = new DateTime(2026, 12, 2, 12, 0, 0);
+        var start = TestData.Local(2026, 12, 2, 12);
 
         Assert.That(TimeSlot.TryCreate(start, start.AddHours(-1)), Is.Null);
     }
@@ -54,9 +54,11 @@ public class TimeSlotTests
     [Test]
     public void Weekly_ShiftsEachSlotBySevenDays()
     {
-        var slots = Recurrence.Weekly(TestData.Wednesday(10, 12), occurrences: 3);
+        var error = Recurrence.TryWeekly(TestData.Wednesday(10, 12), 3, TestData.Calendar, out var slots);
+
+        Assert.That(error, Is.Null);
 
         Assert.That(slots.Count, Is.EqualTo(3));
-        Assert.That(slots[2].Start, Is.EqualTo(new DateTime(2026, 12, 16, 10, 0, 0)));
+        Assert.That(slots[2].Start, Is.EqualTo(TestData.Local(2026, 12, 16, 10)));
     }
 }

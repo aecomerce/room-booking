@@ -21,8 +21,8 @@ public class EndToEndBookingTests
     private static readonly Guid StudentId = Guid.Parse("11111111-1111-1111-1111-111111111111");
     private static readonly Guid TeacherId = Guid.Parse("22222222-2222-2222-2222-222222222222");
     private static readonly Guid RoomId = Guid.Parse("aaaaaaaa-aaaa-aaaa-aaaa-aaaaaaaaaaaa");
-    private static readonly DateTime SlotStart = new(2026, 12, 2, 10, 0, 0);
-    private static readonly DateTime SlotEnd = new(2026, 12, 2, 12, 0, 0);
+    private static readonly DateTime SlotStart = new(2026, 12, 2, 5, 0, 0, DateTimeKind.Utc);
+    private static readonly DateTime SlotEnd = new(2026, 12, 2, 7, 0, 0, DateTimeKind.Utc);
 
     [Test]
     public void TeacherDisplacesStudentBooking_AndStudentReceivesNotification()
@@ -223,8 +223,8 @@ public class EndToEndBookingTests
         using var scope = provider.CreateScope();
         var service = scope.ServiceProvider.GetRequiredService<BookingService>();
 
-        var earlyStart = new DateTime(2026, 12, 2, 7, 0, 0);
-        var earlyEnd = new DateTime(2026, 12, 2, 9, 0, 0);
+        var earlyStart = new DateTime(2026, 12, 2, 2, 0, 0, DateTimeKind.Utc);
+        var earlyEnd = new DateTime(2026, 12, 2, 4, 0, 0, DateTimeKind.Utc);
 
         var result = service.Book(RoomId, StudentId, earlyStart, earlyEnd);
 
@@ -258,7 +258,7 @@ public class EndToEndBookingTests
 
     private sealed class FixedClock(DateTime now) : IClock
     {
-        public DateTime Now => now;
+        public DateTime UtcNow => now;
     }
 
     private sealed class ThrowingRoomRepository : IRoomRepository

@@ -8,9 +8,13 @@ namespace RoomBooking.Domain.Tests;
 internal static class TestData
 {
     // Вторник, 1 декабря 2026, 09:00
-    public static readonly DateTime Now = new(2026, 12, 1, 9, 0, 0);
+    public static readonly UniversityCalendar Calendar = new(TimeZoneInfo.FindSystemTimeZoneById("Asia/Yekaterinburg"));
+    public static readonly DateTime Now = Local(2026, 12, 1, 9);
 
-    public static readonly BookingPolicy Policy = BookingPolicy.CreateDefault();
+    public static DateTime Local(int year, int month, int day, int hour = 0) =>
+        new DateTimeOffset(year, month, day, hour, 0, 0, TimeSpan.FromHours(5)).UtcDateTime;
+
+    public static readonly BookingPolicy Policy = BookingPolicy.CreateDefault(Calendar);
 
     public static User Student(string name = "Студент") =>
         new(Guid.NewGuid(), name, UserRole.Student);
@@ -25,7 +29,7 @@ internal static class TestData
     /// </summary>
     public static TimeSlot Wednesday(int fromHour, int toHour)
     {
-        var wednesday = new DateTime(2026, 12, 2);
+        var wednesday = Local(2026, 12, 2);
         return new TimeSlot(wednesday.AddHours(fromHour), wednesday.AddHours(toHour));
     }
 }

@@ -6,18 +6,29 @@ using RoomBooking.Application.Abstractions;
 using RoomBooking.Application.Bookings;
 using RoomBooking.Domain.Rooms;
 using RoomBooking.Domain.Rules;
+using RoomBooking.Domain.Scheduling;
 
 namespace RoomBooking.Infrastructure
 {
     public static class DependencyInjection
     {
+        public const string DefaultConnectionString = "Data Source=roombooking-utc.db";
+        public const string TimeZoneConfigurationKey = "University:TimeZoneId";
+        public const string DefaultTimeZoneId = "Asia/Yekaterinburg";
+
         public static IServiceCollection AddRoomBooking(
             this IServiceCollection services,
-            string connectionString)
+            string connectionString,
+            string? universityTimeZoneId = null)
         {
             ArgumentNullException.ThrowIfNull(services);
             ArgumentException.ThrowIfNullOrWhiteSpace(connectionString);
 
+            var zoneId = universityTimeZoneId ?? DefaultTimeZoneId;
+            if (!TimeZoneInfo.TryFindSystemTimeZoneById(zoneId, out var zone) || !zone.HasIanaId)
+                throw new ArgumentException($"Invalid university IANA time zone: {zoneId}", nameof(universityTimeZoneId));
+
+            services.AddSingleton(new UniversityCalendar(zone));
             var builder = new SqliteConnectionStringBuilder(connectionString);
             if (builder.Mode == SqliteOpenMode.Memory || builder.DataSource == ":memory:")
             {
@@ -40,7 +51,7 @@ namespace RoomBooking.Infrastructure
             services.AddScoped<IRoomRepository, SqliteRoomRepository>();
             services.AddScoped<IUserRepository, SqliteUserRepository>();
             services.TryAddSingleton<IClock, SystemClock>();
-            services.TryAddSingleton(_ => BookingPolicy.CreateDefault());
+            services.TryAddSingleton(sp => BookingPolicy.CreateDefault(sp.GetRequiredService<UniversityCalendar>()));
             services.TryAddSingleton<INotificationSender, NoOpNotificationSender>();
             services.AddScoped<BookingService>();
 

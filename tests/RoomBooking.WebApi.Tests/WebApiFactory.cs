@@ -5,6 +5,7 @@ using Microsoft.EntityFrameworkCore;
 using Microsoft.Extensions.DependencyInjection;
 using Microsoft.Extensions.DependencyInjection.Extensions;
 using RoomBooking.Application.Abstractions;
+using RoomBooking.Domain.Scheduling;
 using RoomBooking.Infrastructure;
 
 namespace RoomBooking.WebApi.Tests;
@@ -15,9 +16,9 @@ namespace RoomBooking.WebApi.Tests;
 /// в памяти (переопределяем DbContext, зарегистрированный в AddRoomBooking),
 /// чтобы не создавать файл на диске.
 /// </summary>
-internal sealed class WebApiFactory : WebApplicationFactory<Program>
+internal sealed class WebApiFactory(UniversityCalendar? calendar = null) : WebApplicationFactory<Program>
 {
-    public DateTime Now { get; } = new(2026, 12, 1, 9, 0, 0);
+    public DateTime Now { get; } = new(2026, 12, 1, 4, 0, 0, DateTimeKind.Utc);
 
     public InMemoryRoomRepository Rooms { get; } = new();
     public InMemoryUserRepository Users { get; } = new();
@@ -43,6 +44,9 @@ internal sealed class WebApiFactory : WebApplicationFactory<Program>
 
             services.AddSingleton<IRoomRepository>(Rooms);
             services.AddSingleton<IUserRepository>(Users);
+            if (calendar is not null)
+                services.AddSingleton(calendar);
+
             services.AddSingleton<IClock>(new FixedClock(Now));
             services.AddSingleton<INotificationSender>(Notifications);
         });

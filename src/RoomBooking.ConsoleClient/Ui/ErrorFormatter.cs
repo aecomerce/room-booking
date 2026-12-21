@@ -8,6 +8,8 @@ namespace RoomBooking.ConsoleClient.Ui
             error.Code switch
             {
                 BookingErrorCode.InvalidTimeRange => "Ошибка: время окончания должно быть позже времени начала.",
+                BookingErrorCode.InvalidWeeks => "Ошибка: серия выходит за допустимый диапазон дат.",
+                BookingErrorCode.InvalidLocalTime => "Ошибка: один из интервалов серии содержит неоднозначное или несуществующее местное время.",
                 BookingErrorCode.InPast => "Ошибка: нельзя забронировать или перенести на время, которое уже прошло.",
                 BookingErrorCode.TooLong => "Ошибка: превышена максимальная длительность брони (не более 3 часов).",
                 BookingErrorCode.WeekendNotAllowed => "Ошибка: студенты не могут бронировать аудитории на субботу и воскресенье.",

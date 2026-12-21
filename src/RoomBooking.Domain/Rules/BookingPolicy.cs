@@ -1,4 +1,5 @@
 using RoomBooking.Domain.Results;
+using RoomBooking.Domain.Scheduling;
 
 namespace RoomBooking.Domain.Rules;
 
@@ -17,13 +18,13 @@ public sealed class BookingPolicy
         _rules = rules.ToList();
     }
 
-    public static BookingPolicy CreateDefault() =>
+    public static BookingPolicy CreateDefault(UniversityCalendar calendar) =>
         new(new IBookingRule[]
         {
             new NotInPastRule(),
             new MaxDurationRule(DefaultMaxDuration),
-            new StudentWeekdaysOnlyRule(),
-            new WorkingHoursRule()
+            new StudentWeekdaysOnlyRule(calendar),
+            new WorkingHoursRule(calendar)
         });
 
     /// <summary>

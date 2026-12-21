@@ -1,6 +1,7 @@
-using Microsoft.EntityFrameworkCore;
+using System.Globalization;
 using RoomBooking.Application.Bookings;
 using RoomBooking.Domain.Results;
+using RoomBooking.Domain.Scheduling;
 using RoomBooking.Infrastructure;
 using RoomBooking.WebApi.Contracts;
 using RoomBooking.WebApi.ErrorMapping;
@@ -11,9 +12,13 @@ var builder = WebApplication.CreateBuilder(args);
 // Хранилище, часы, уведомления, политика и BookingService регистрируются в одном
 // месте - методом AddRoomBooking из Infrastructure.
 var connectionString = builder.Configuration.GetConnectionString("RoomBooking")
-    ?? "Data Source=roombooking.db";
+    ?? DependencyInjection.DefaultConnectionString;
 
-builder.Services.AddRoomBooking(connectionString);
+builder.Services.AddRoomBooking(connectionString,
+    builder.Configuration[DependencyInjection.TimeZoneConfigurationKey]);
+builder.Services.ConfigureHttpJsonOptions(options =>
+    options.SerializerOptions.Converters.Add(new ExplicitOffsetConverter()));
+builder.Services.Configure<RouteHandlerOptions>(options => options.ThrowOnBadRequest = true);
 
 var app = builder.Build();
 
@@ -21,7 +26,7 @@ var app = builder.Build();
 using (var scope = app.Services.CreateScope())
 {
     var db = scope.ServiceProvider.GetRequiredService<RoomBookingDbContext>();
-    db.Database.EnsureCreated();
+    db.InitializeUtcStorage();
 }
 
 // Необработанные исключения → 500 с общим сообщением, подробности - в лог.
@@ -30,6 +35,12 @@ app.Use(async (context, next) =>
     try
     {
         await next(context);
+    }
+    catch (BadHttpRequestException exception) when (!context.Response.HasStarted)
+    {
+        context.Response.StatusCode = exception.StatusCode;
+        await context.Response.WriteAsJsonAsync(new ErrorResponse(
+            "InvalidRequest", "Check the request format and use ISO 8601 with an explicit offset or Z for times."));
     }
     catch (Exception exception)
     {
@@ -48,6 +59,8 @@ app.Use(async (context, next) =>
     }
 });
 
+app.MapGet("/configuration", (UniversityCalendar calendar) =>
+    Results.Ok(new { universityTimeZone = calendar.TimeZoneId }));
 app.MapGet("/rooms", GetRooms);
 app.MapGet("/rooms/{roomId:guid}/schedule", GetSchedule);
 app.MapPost("/rooms/{roomId:guid}/bookings", CreateBooking);
@@ -59,15 +72,17 @@ app.Run();
 static IResult GetRooms(BookingService service) =>
     Results.Ok(service.GetRooms().Select(RoomDto.From).ToList());
 
-static IResult GetSchedule(Guid roomId, DateOnly? date, BookingService service)
+static IResult GetSchedule(Guid roomId, string? date, BookingService service)
 {
-    var room = service.GetRooms().FirstOrDefault(candidate => candidate.Id == roomId);
-    if (room is null)
-        return Error(BookingError.RoomNotFound(roomId));
+    var day = service.CurrentUniversityDate;
+    if (date is not null && (!DateOnly.TryParseExact(date, "yyyy-MM-dd",
+        CultureInfo.InvariantCulture, DateTimeStyles.None, out day) || day == DateOnly.MaxValue))
+        return BadRequest("InvalidDate", "Use a representable calendar day in YYYY-MM-DD format");
 
-    var day = date ?? DateOnly.FromDateTime(DateTime.Now);
-    var bookings = room.GetBookingsOn(day).Select(BookingDto.From).ToList();
-    return Results.Ok(new RoomScheduleDto(roomId, day, bookings));
+    var bookings = service.GetSchedule(roomId, day);
+    return bookings is null
+        ? Error(BookingError.RoomNotFound(roomId))
+        : Results.Ok(new RoomScheduleDto(roomId, day, bookings.Select(BookingDto.From).ToList()));
 }
 
 static IResult CreateBooking(
@@ -83,10 +98,7 @@ static IResult CreateBooking(
         return error;
 
     var weeks = request.Weeks ?? 1;
-    if (!TryValidateWeeks(weeks, request.End!.Value, out error))
-        return error;
-
-    var result = service.BookWeekly(roomId, userId, request.Start!.Value, request.End!.Value, weeks);
+    var result = service.BookWeekly(roomId, userId, request.Start!.Value.UtcDateTime, request.End!.Value.UtcDateTime, weeks);
     if (!result.IsSuccess)
         return Error(result.Error!);
 
@@ -107,7 +119,7 @@ static IResult RescheduleBooking(
     if (!TryValidateTimeRange(request.Start, request.End, out error))
         return error;
 
-    var result = service.Reschedule(roomId, bookingId, userId, request.Start!.Value, request.End!.Value);
+    var result = service.Reschedule(roomId, bookingId, userId, request.Start!.Value.UtcDateTime, request.End!.Value.UtcDateTime);
     if (!result.IsSuccess)
         return Error(result.Error!);
 
@@ -149,32 +161,11 @@ static bool TryGetUserId(HttpContext context, out Guid userId, out IResult error
     return false;
 }
 
-static bool TryValidateTimeRange(DateTime? start, DateTime? end, out IResult error)
+static bool TryValidateTimeRange(DateTimeOffset? start, DateTimeOffset? end, out IResult error)
 {
     if (start is null || end is null)
     {
         error = BadRequest("InvalidTimeRange", "start and end are required");
-        return false;
-    }
-
-    error = null!;
-    return true;
-}
-
-static bool TryValidateWeeks(int weeks, DateTime end, out IResult error)
-{
-    if (weeks < 1)
-    {
-        error = BadRequest("InvalidWeeks", "Weeks must be at least 1");
-        return false;
-    }
-
-    // Последняя дата серии (end + 7 * (weeks-1) дней) должна помещаться в DateTime,
-    // не переполняя TimeSpan в Recurrence.Weekly.
-    var maxWeeks = (int)((DateTime.MaxValue - end).TotalDays / 7) + 1;
-    if (weeks > maxWeeks)
-    {
-        error = BadRequest("InvalidWeeks", "Weeks is too large to represent the series");
         return false;
     }
 

@@ -20,7 +20,7 @@ namespace RoomBooking.ConsoleClient.Logging
                     Directory.CreateDirectory(directory);
 
                 var entry = new StringBuilder()
-                    .AppendLine($"[{DateTime.Now:O}] {context}")
+                    .AppendLine($"[{DateTime.UtcNow:O}] {context}")
                     .AppendLine(exception.ToString())
                     .AppendLine(new string('-', 60))
                     .ToString();

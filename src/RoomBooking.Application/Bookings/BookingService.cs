@@ -19,22 +19,37 @@ public sealed class BookingService
     private readonly IClock _clock;
     private readonly INotificationSender _notifications;
     private readonly BookingPolicy _policy;
+    private readonly UniversityCalendar _calendar;
 
     public BookingService(
         IRoomRepository rooms,
         IUserRepository users,
         IClock clock,
         INotificationSender notifications,
-        BookingPolicy policy)
+        BookingPolicy policy,
+        UniversityCalendar calendar)
     {
         _rooms = rooms;
         _users = users;
         _clock = clock;
         _notifications = notifications;
         _policy = policy;
+        _calendar = calendar;
     }
 
     public IReadOnlyList<Room> GetRooms() => _rooms.GetAll();
+
+    public DateOnly CurrentUniversityDate => DateOnly.FromDateTime(_calendar.ToLocal(_clock.UtcNow));
+
+    public IReadOnlyList<Booking>? GetSchedule(Guid roomId, DateOnly day)
+    {
+        var room = _rooms.FindById(roomId);
+        if (room is null)
+            return null;
+
+        var period = _calendar.GetDayPeriod(day);
+        return period is null ? Array.Empty<Booking>() : room.GetBookingsIn(period);
+    }
 
     public BookingResult Book(Guid roomId, Guid userId, DateTime start, DateTime end) =>
         BookWeekly(roomId, userId, start, end, weeks: 1);
@@ -50,8 +65,22 @@ public sealed class BookingService
         if (slot is null)
             return BookingResult.Failure(BookingError.InvalidTimeRange(start, end));
 
+        if (weeks <= 0)
+            return BookingResult.Failure(BookingError.InvalidWeeks("Weeks must be at least 1"));
+
         return ExecuteInRoom(roomId, userId, (room, user) =>
-            room.BookSeries(user, Recurrence.Weekly(slot, weeks), _policy, _clock.Now));
+        {
+            var now = _clock.UtcNow;
+            if (weeks == 1)
+                return room.Book(user, slot, _policy, now);
+
+            var error = _policy.Check(new BookingRequest(user, slot), now);
+            if (error is not null)
+                return BookingResult.Failure(error);
+
+            error = Recurrence.TryWeekly(slot, weeks, _calendar, out var slots);
+            return error is null ? room.BookSeries(user, slots, _policy, now) : BookingResult.Failure(error);
+        });
     }
 
     public BookingResult Reschedule(
@@ -66,7 +95,7 @@ public sealed class BookingService
             return BookingResult.Failure(BookingError.InvalidTimeRange(newStart, newEnd));
 
         return ExecuteInRoom(roomId, userId, (room, user) =>
-            room.Reschedule(bookingId, user, slot, _policy, _clock.Now));
+            room.Reschedule(bookingId, user, slot, _policy, _clock.UtcNow));
     }
 
     public OperationResult Cancel(Guid roomId, Guid bookingId, Guid userId)

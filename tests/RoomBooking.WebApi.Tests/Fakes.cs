@@ -28,9 +28,9 @@ internal sealed class InMemoryUserRepository : IUserRepository
 
 internal sealed class FixedClock : IClock
 {
-    public FixedClock(DateTime now) => Now = now;
+    public FixedClock(DateTime now) => UtcNow = now;
 
-    public DateTime Now { get; }
+    public DateTime UtcNow { get; }
 }
 
 internal sealed class RecordingNotificationSender : INotificationSender

@@ -1,3 +1,4 @@
+using RoomBooking.Domain.Scheduling;
 using RoomBooking.Application.Bookings;
 using RoomBooking.Domain.Results;
 using RoomBooking.Domain.Rooms;
@@ -10,8 +11,9 @@ namespace RoomBooking.Application.Tests;
 public class BookingServiceTests
 {
     // Вторник, 1 декабря 2026, 09:00
-    private static readonly DateTime Now = new(2026, 12, 1, 9, 0, 0);
-    private static readonly DateTime WednesdayTen = new(2026, 12, 2, 10, 0, 0);
+    private static readonly UniversityCalendar Calendar = new(TimeZoneInfo.FindSystemTimeZoneById("Asia/Yekaterinburg"));
+    private static readonly DateTime Now = new(2026, 12, 1, 4, 0, 0, DateTimeKind.Utc);
+    private static readonly DateTime WednesdayTen = new(2026, 12, 2, 5, 0, 0, DateTimeKind.Utc);
 
     private InMemoryRoomRepository _rooms = null!;
     private InMemoryUserRepository _users = null!;
@@ -28,7 +30,7 @@ public class BookingServiceTests
         _users = new InMemoryUserRepository();
         _notifications = new RecordingNotificationSender();
         _service = new BookingService(
-            _rooms, _users, new FixedClock(Now), _notifications, BookingPolicy.CreateDefault());
+            _rooms, _users, new FixedClock(Now), _notifications, BookingPolicy.CreateDefault(Calendar), Calendar);
 
         _room = new Room(Guid.NewGuid(), "Р-401", 30);
         _student = new User(Guid.NewGuid(), "Студент", UserRole.Student);
