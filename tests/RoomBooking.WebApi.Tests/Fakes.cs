@@ -1,4 +1,5 @@
 using RoomBooking.Application.Abstractions;
+using RoomBooking.Application.Notifications;
 using RoomBooking.Domain.Rooms;
 using RoomBooking.Domain.Users;
 
@@ -15,6 +16,8 @@ internal sealed class InMemoryRoomRepository : IRoomRepository
     public IReadOnlyList<Room> GetAll() => _rooms.Values.ToList();
 
     public void Save(Room room) => _rooms[room.Id] = room;
+
+    public void Save(Room room, IReadOnlyList<DisplacementNotification> notifications) => Save(room);
 }
 
 internal sealed class InMemoryUserRepository : IUserRepository

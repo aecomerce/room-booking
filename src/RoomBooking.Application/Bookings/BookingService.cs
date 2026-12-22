@@ -1,5 +1,6 @@
 using System.Diagnostics.CodeAnalysis;
 using RoomBooking.Application.Abstractions;
+using RoomBooking.Application.Notifications;
 using RoomBooking.Domain.Results;
 using RoomBooking.Domain.Rooms;
 using RoomBooking.Domain.Rules;
@@ -14,10 +15,11 @@ namespace RoomBooking.Application.Bookings;
 /// </summary>
 public sealed class BookingService
 {
+    private const int MaxWriteAttempts = 4;
     private readonly IRoomRepository _rooms;
     private readonly IUserRepository _users;
     private readonly IClock _clock;
-    private readonly INotificationSender _notifications;
+    private readonly INotificationSender? _notifications;
     private readonly BookingPolicy _policy;
     private readonly UniversityCalendar _calendar;
 
@@ -25,7 +27,7 @@ public sealed class BookingService
         IRoomRepository rooms,
         IUserRepository users,
         IClock clock,
-        INotificationSender notifications,
+        INotificationSender? notifications,
         BookingPolicy policy,
         UniversityCalendar calendar)
     {
@@ -98,35 +100,57 @@ public sealed class BookingService
             room.Reschedule(bookingId, user, slot, _policy, _clock.UtcNow));
     }
 
-    public OperationResult Cancel(Guid roomId, Guid bookingId, Guid userId)
-    {
-        if (!TryLoad(roomId, userId, out var room, out var user, out var lookupError))
-            return OperationResult.Failure(lookupError);
-
-        var result = room.Cancel(bookingId, user);
-        if (result.IsSuccess)
-            _rooms.Save(room);
-
-        return result;
-    }
+    public OperationResult Cancel(Guid roomId, Guid bookingId, Guid userId) =>
+        ExecuteInRoom(roomId, userId, (room, user) => room.Cancel(bookingId, user),
+            OperationResult.Failure, result => result.IsSuccess, _ => Array.Empty<Booking>());
 
     private BookingResult ExecuteInRoom(
         Guid roomId,
         Guid userId,
-        Func<Room, User, BookingResult> action)
+        Func<Room, User, BookingResult> action) =>
+        ExecuteInRoom(roomId, userId, action, BookingResult.Failure,
+            result => result.IsSuccess, result => result.Displaced);
+
+    private TResult ExecuteInRoom<TResult>(
+        Guid roomId,
+        Guid userId,
+        Func<Room, User, TResult> action,
+        Func<BookingError, TResult> failure,
+        Func<TResult, bool> succeeded,
+        Func<TResult, IReadOnlyList<Booking>> getDisplaced)
     {
-        if (!TryLoad(roomId, userId, out var room, out var user, out var lookupError))
-            return BookingResult.Failure(lookupError);
+        for (var attempt = 0; attempt < MaxWriteAttempts; attempt++)
+        {
+            TResult result;
+            IReadOnlyList<Booking> displaced;
+            try
+            {
+                if (!TryLoad(roomId, userId, out var room, out var user, out var lookupError))
+                    return failure(lookupError);
 
-        var result = action(room, user);
-        if (!result.IsSuccess)
+                result = action(room, user);
+                if (!succeeded(result))
+                    return result;
+
+                displaced = getDisplaced(result);
+                var createdUtc = _clock.UtcNow;
+                var notifications = displaced.Select(booking => new DisplacementNotification(
+                    Guid.NewGuid(), booking.Owner.Id, booking.Id, room.Id, room.Name,
+                    booking.Slot.Start, booking.Slot.End, "DisplacedByHigherPriority", createdUtc)).ToArray();
+                _rooms.Save(room, notifications);
+            }
+            catch (BookingWriteConflictException)
+            {
+                continue;
+            }
+
+            foreach (var booking in displaced)
+                _notifications?.NotifyDisplaced(booking);
+
             return result;
+        }
 
-        _rooms.Save(room);
-        foreach (var displaced in result.Displaced)
-            _notifications.NotifyDisplaced(displaced);
-
-        return result;
+        return failure(BookingError.BookingStorageBusy());
     }
 
     private bool TryLoad(

@@ -1,6 +1,7 @@
 ﻿using Microsoft.Extensions.DependencyInjection;
 using Microsoft.Extensions.DependencyInjection.Extensions;
 using RoomBooking.Application.Abstractions;
+using RoomBooking.Application.Notifications;
 using RoomBooking.Application.Bookings;
 using RoomBooking.ConsoleClient.Logging;
 using RoomBooking.ConsoleClient.Notifications;
@@ -271,5 +272,7 @@ public class EndToEndBookingTests
 
         public void Save(Room room) =>
             throw new InvalidOperationException("Secret database failure details");
+
+        public void Save(Room room, IReadOnlyList<DisplacementNotification> notifications) => Save(room);
     }
 }

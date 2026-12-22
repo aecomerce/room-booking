@@ -44,4 +44,7 @@ public sealed record BookingError(BookingErrorCode Code, string Message)
 
     public static BookingError UserNotFound(Guid userId) =>
         new(BookingErrorCode.UserNotFound, $"User {userId} not found");
+
+    public static BookingError BookingStorageBusy() =>
+        new(BookingErrorCode.BookingStorageBusy, "Booking storage is temporarily busy. Try again.");
 }

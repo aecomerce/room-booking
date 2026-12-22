@@ -13,5 +13,6 @@ public enum BookingErrorCode
     UserNotFound,
     OutsideWorkingHours,
     InvalidWeeks,
-    InvalidLocalTime
+    InvalidLocalTime,
+    BookingStorageBusy
 }

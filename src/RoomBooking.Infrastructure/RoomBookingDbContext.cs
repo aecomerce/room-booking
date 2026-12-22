@@ -1,6 +1,7 @@
 using System.Data.Common;
 using Microsoft.Data.Sqlite;
 using Microsoft.EntityFrameworkCore;
+using RoomBooking.Application.Notifications;
 using RoomBooking.Domain.Users;
 
 namespace RoomBooking.Infrastructure;
@@ -13,6 +14,7 @@ public sealed class RoomBookingDbContext : DbContext
 
     internal DbSet<RoomRecord> Rooms => Set<RoomRecord>();
     internal DbSet<UserRecord> Users => Set<UserRecord>();
+    internal DbSet<DisplacementNotification> Notifications => Set<DisplacementNotification>();
 
     public void InitializeUtcStorage()
     {
@@ -21,11 +23,8 @@ public sealed class RoomBookingDbContext : DbContext
         var isMemory = options.Mode == SqliteOpenMode.Memory || options.DataSource == ":memory:";
         if (!isMemory && File.Exists(connection.DataSource))
         {
-            options.Mode = SqliteOpenMode.ReadOnly;
-            options.Pooling = false;
-            using var readOnly = new SqliteConnection(options.ConnectionString);
-            readOnly.Open();
-            ValidateUtcSchema(readOnly);
+            if (NeedsNotificationSchema(options))
+                AddNotificationSchema();
             return;
         }
 
@@ -39,6 +38,39 @@ public sealed class RoomBookingDbContext : DbContext
         {
             Database.CloseConnection();
         }
+    }
+
+    private static bool NeedsNotificationSchema(SqliteConnectionStringBuilder options)
+    {
+        options.Mode = SqliteOpenMode.ReadOnly;
+        options.Pooling = false;
+        using var readOnly = new SqliteConnection(options.ConnectionString);
+        readOnly.Open();
+        ValidateUtcSchema(readOnly);
+        using var command = readOnly.CreateCommand();
+        command.CommandText = "SELECT COUNT(*) FROM sqlite_schema WHERE type = 'table' AND name = 'Notifications'";
+        return Convert.ToInt64(command.ExecuteScalar()) == 0;
+    }
+
+    private void AddNotificationSchema()
+    {
+        using var transaction = Database.BeginTransaction();
+        Database.ExecuteSqlRaw("""
+            CREATE TABLE IF NOT EXISTS Notifications (
+                Id TEXT NOT NULL PRIMARY KEY,
+                RecipientId TEXT NOT NULL,
+                BookingId TEXT NOT NULL,
+                RoomId TEXT NOT NULL,
+                RoomName TEXT NOT NULL,
+                StartUtcTicks INTEGER NOT NULL,
+                EndUtcTicks INTEGER NOT NULL,
+                Reason TEXT NOT NULL,
+                CreatedUtcTicks INTEGER NOT NULL
+            );
+            CREATE INDEX IF NOT EXISTS IX_Notifications_RecipientId_CreatedUtcTicks
+                ON Notifications (RecipientId, CreatedUtcTicks);
+            """);
+        transaction.Commit();
     }
 
     private static void ValidateUtcSchema(DbConnection connection)
@@ -65,6 +97,16 @@ public sealed class RoomBookingDbContext : DbContext
             .HasConversion(instant => instant.Ticks, ticks => new DateTime(ticks, DateTimeKind.Utc));
         bookings.HasOne(booking => booking.Owner)
             .WithMany().HasForeignKey(booking => booking.OwnerId).OnDelete(DeleteBehavior.Restrict);
+
+        var notifications = modelBuilder.Entity<DisplacementNotification>().ToTable("Notifications");
+        notifications.HasIndex(notification => new { notification.RecipientId, notification.CreatedUtc })
+            .HasDatabaseName("IX_Notifications_RecipientId_CreatedUtcTicks");
+        notifications.Property(notification => notification.StartUtc).HasColumnName("StartUtcTicks")
+            .HasConversion(instant => instant.Ticks, ticks => new DateTime(ticks, DateTimeKind.Utc));
+        notifications.Property(notification => notification.EndUtc).HasColumnName("EndUtcTicks")
+            .HasConversion(instant => instant.Ticks, ticks => new DateTime(ticks, DateTimeKind.Utc));
+        notifications.Property(notification => notification.CreatedUtc).HasColumnName("CreatedUtcTicks")
+            .HasConversion(instant => instant.Ticks, ticks => new DateTime(ticks, DateTimeKind.Utc));
 
         rooms.HasData(
             new RoomRecord { Id = Guid.Parse("aaaaaaaa-aaaa-aaaa-aaaa-aaaaaaaaaaaa"), Name = "Р-301", Capacity = 30 },

@@ -16,6 +16,7 @@ public static class BookingErrorMapper
         BookingErrorCode.WeekendNotAllowed => StatusCodes.Status422UnprocessableEntity,
         BookingErrorCode.InvalidLocalTime or BookingErrorCode.OutsideWorkingHours => StatusCodes.Status422UnprocessableEntity,
         BookingErrorCode.Overlap => StatusCodes.Status409Conflict,
+        BookingErrorCode.BookingStorageBusy => StatusCodes.Status503ServiceUnavailable,
         BookingErrorCode.NotOwner => StatusCodes.Status403Forbidden,
         BookingErrorCode.BookingNotFound or
         BookingErrorCode.RoomNotFound or

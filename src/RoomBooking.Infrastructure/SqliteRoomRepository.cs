@@ -1,6 +1,8 @@
 using System.Runtime.CompilerServices;
+using Microsoft.Data.Sqlite;
 using Microsoft.EntityFrameworkCore;
 using RoomBooking.Application.Abstractions;
+using RoomBooking.Application.Notifications;
 using RoomBooking.Domain.Rooms;
 
 namespace RoomBooking.Infrastructure;
@@ -19,8 +21,15 @@ public sealed class SqliteRoomRepository : IRoomRepository
 
     public Room? FindById(Guid roomId)
     {
-        var record = RoomsWithBookings.SingleOrDefault(room => room.Id == roomId);
-        return record is null ? null : Restore(record);
+        try
+        {
+            var record = RoomsWithBookings.SingleOrDefault(room => room.Id == roomId);
+            return record is null ? null : Restore(record);
+        }
+        catch (SqliteException ex) when (SqliteContention.IsTemporary(ex))
+        {
+            throw new BookingWriteConflictException(ex);
+        }
     }
 
     public IReadOnlyList<Room> GetAll() =>
@@ -33,13 +42,35 @@ public sealed class SqliteRoomRepository : IRoomRepository
         return room;
     }
 
-    public void Save(Room room)
+    public void Save(Room room) => SaveCore(room, Array.Empty<DisplacementNotification>());
+
+    public void Save(Room room, IReadOnlyList<DisplacementNotification> notifications)
     {
-        using var transaction = _db.Database.BeginTransaction();
-        var record = _db.Rooms.Include(candidate => candidate.Bookings)
-            .SingleOrDefault(candidate => candidate.Id == room.Id);
         try
         {
+            SaveCore(room, notifications);
+        }
+        catch (DbUpdateConcurrencyException ex)
+        {
+            throw new BookingWriteConflictException(ex);
+        }
+        catch (DbUpdateException ex) when (ex.InnerException is SqliteException sqlite && SqliteContention.IsTemporary(sqlite))
+        {
+            throw new BookingWriteConflictException(ex);
+        }
+        catch (SqliteException ex) when (SqliteContention.IsTemporary(ex))
+        {
+            throw new BookingWriteConflictException(ex);
+        }
+    }
+
+    private void SaveCore(Room room, IReadOnlyList<DisplacementNotification> notifications)
+    {
+        try
+        {
+            using var transaction = _db.Database.BeginTransaction();
+            var record = _db.Rooms.Include(candidate => candidate.Bookings)
+                .SingleOrDefault(candidate => candidate.Id == room.Id);
             if (Versions.TryGetValue(room, out var version) && record?.Revision != version.Value)
                 throw new DbUpdateConcurrencyException("Room was changed after it was loaded");
 
@@ -68,6 +99,7 @@ public sealed class SqliteRoomRepository : IRoomRepository
             }
 
             _db.RemoveRange(existing.Values);
+            _db.Notifications.AddRange(notifications);
             _db.SaveChanges();
             transaction.Commit();
             Versions.AddOrUpdate(room, new RoomVersion(record.Revision));

@@ -4,7 +4,7 @@ using Microsoft.Extensions.DependencyInjection;
 using Microsoft.Extensions.DependencyInjection.Extensions;
 using RoomBooking.Application.Abstractions;
 using RoomBooking.Application.Bookings;
-using RoomBooking.Domain.Rooms;
+using RoomBooking.Application.Notifications;
 using RoomBooking.Domain.Rules;
 using RoomBooking.Domain.Scheduling;
 
@@ -44,25 +44,23 @@ namespace RoomBooking.Infrastructure
             }
             else
             {
+                if (!builder.ShouldSerialize("Default Timeout"))
+                    builder.DefaultTimeout = 1;
                 services.AddDbContext<RoomBookingDbContext>(options =>
-                    options.UseSqlite(connectionString));
+                    options.UseSqlite(builder.ConnectionString));
             }
 
             services.AddScoped<IRoomRepository, SqliteRoomRepository>();
             services.AddScoped<IUserRepository, SqliteUserRepository>();
+            services.AddScoped<INotificationReader, SqliteNotificationReader>();
             services.TryAddSingleton<IClock, SystemClock>();
             services.TryAddSingleton(sp => BookingPolicy.CreateDefault(sp.GetRequiredService<UniversityCalendar>()));
-            services.TryAddSingleton<INotificationSender, NoOpNotificationSender>();
-            services.AddScoped<BookingService>();
+            services.AddScoped(sp => new BookingService(
+                sp.GetRequiredService<IRoomRepository>(), sp.GetRequiredService<IUserRepository>(),
+                sp.GetRequiredService<IClock>(), sp.GetService<INotificationSender>(),
+                sp.GetRequiredService<BookingPolicy>(), sp.GetRequiredService<UniversityCalendar>()));
 
             return services;
-        }
-
-        private sealed class NoOpNotificationSender : INotificationSender
-        {
-            public void NotifyDisplaced(Booking displacedBooking)
-            {
-            }
         }
     }
 }

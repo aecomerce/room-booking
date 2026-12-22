@@ -15,6 +15,7 @@ namespace RoomBooking.ConsoleClient.Ui
                 BookingErrorCode.WeekendNotAllowed => "Ошибка: студенты не могут бронировать аудитории на субботу и воскресенье.",
                 BookingErrorCode.OutsideWorkingHours => "Ошибка: бронирование возможно только в рабочие часы (с 08:00 до 22:00 в пределах одного дня).",
                 BookingErrorCode.Overlap => "Ошибка: выбранное время уже занято бронью, которую нельзя вытеснить.",
+                BookingErrorCode.BookingStorageBusy => "Хранилище бронирований временно занято. Повторите операцию.",
                 BookingErrorCode.BookingNotFound => "Ошибка: указанная бронь не найдена.",
                 BookingErrorCode.NotOwner => "Ошибка: изменять или отменять можно только свои брони.",
                 BookingErrorCode.RoomNotFound => "Ошибка: выбранная аудитория не найдена.",
