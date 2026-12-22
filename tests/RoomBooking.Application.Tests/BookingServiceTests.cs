@@ -107,6 +107,32 @@ public class BookingServiceTests
         Assert.That(result.Created.Count, Is.EqualTo(3));
     }
 
+    [TestCase(1, 1)]
+    [TestCase(52, 52)]
+    [TestCase(0, 0)]
+    [TestCase(-1, 0)]
+    [TestCase(53, 0)]
+    [TestCase(int.MaxValue, 0)]
+    public void BookWeekly_EnforcesCommonLengthBeforeWriting(int weeks, int expectedCount)
+    {
+        var result = _service.BookWeekly(_room.Id, _teacher.Id, WednesdayTen, WednesdayTen.AddHours(1), weeks);
+
+        Assert.That(result.Error?.Code, Is.EqualTo(expectedCount > 0 ? null : BookingErrorCode.InvalidWeeks));
+        Assert.That(_room.Bookings, Has.Count.EqualTo(expectedCount));
+        Assert.That(_rooms.SaveCount, Is.EqualTo(expectedCount > 0 ? 1 : 0));
+    }
+
+    [Test]
+    public void BookWeekly_RejectsUnrepresentableFutureOccurrenceWithoutWriting()
+    {
+        var start = new DateTime(9999, 12, 29, 5, 0, 0, DateTimeKind.Utc);
+        var result = _service.BookWeekly(_room.Id, _teacher.Id, start, start.AddHours(1), 2);
+
+        Assert.That(result.Error?.Code, Is.EqualTo(BookingErrorCode.InvalidWeeks));
+        Assert.That(_room.Bookings, Is.Empty);
+        Assert.That(_rooms.SaveCount, Is.Zero);
+    }
+
     [Test]
     public void Cancel_SavesRoom_WhenCancelledByOwner()
     {

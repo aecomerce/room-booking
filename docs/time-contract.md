@@ -42,6 +42,9 @@ EF Core восстанавливает `DateTimeKind.Utc` без преобра�
 
 ## HTTP
 
+Полный список маршрутов, включая свободные интервалы и личные списки,
+приведён в [документации API](api.md).
+
 `GET /configuration` по умолчанию возвращает
 `{"universityTimeZone":"Asia/Yekaterinburg"}`.
 
