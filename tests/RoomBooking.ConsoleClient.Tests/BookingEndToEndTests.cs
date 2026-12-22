@@ -270,6 +270,9 @@ public class EndToEndBookingTests
         public IReadOnlyList<Room> GetAll() =>
             throw new InvalidOperationException("Secret database failure details");
 
+        public IReadOnlyList<ActiveBooking> GetActiveBookings(Guid userId, DateTime utcNow) =>
+            throw new InvalidOperationException("Secret database failure details");
+
         public void Save(Room room) =>
             throw new InvalidOperationException("Secret database failure details");
 

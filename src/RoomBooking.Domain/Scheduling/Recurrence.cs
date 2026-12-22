@@ -4,12 +4,18 @@ namespace RoomBooking.Domain.Scheduling;
 
 public static class Recurrence
 {
+    public const int MaxWeeks = 52;
+
+    public static BookingError? ValidateWeeks(int weeks) =>
+        weeks is < 1 or > MaxWeeks ? BookingError.InvalidWeeks($"Weeks must be between 1 and {MaxWeeks}") : null;
+
     public static BookingError? TryWeekly(
         TimeSlot first, int occurrences, UniversityCalendar calendar, out IReadOnlyList<TimeSlot> slots)
     {
         slots = Array.Empty<TimeSlot>();
-        if (occurrences <= 0)
-            return BookingError.InvalidWeeks("Weeks must be at least 1");
+        var lengthError = ValidateWeeks(occurrences);
+        if (lengthError is not null)
+            return lengthError;
 
         if (occurrences == 1)
         {

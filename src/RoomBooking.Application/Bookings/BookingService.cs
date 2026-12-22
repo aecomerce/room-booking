@@ -41,16 +41,39 @@ public sealed class BookingService
 
     public IReadOnlyList<Room> GetRooms() => _rooms.GetAll();
 
+    public IReadOnlyList<User> GetUsers() =>
+        _users.GetAll().OrderBy(user => user.Name, StringComparer.Ordinal).ThenBy(user => user.Id).ToList();
+
+    public bool UserExists(Guid userId) => _users.FindById(userId) is not null;
+
+    public IReadOnlyList<ActiveBooking> GetActiveBookings(Guid userId) =>
+        _rooms.GetActiveBookings(userId, _clock.UtcNow);
+
     public DateOnly CurrentUniversityDate => DateOnly.FromDateTime(_calendar.ToLocal(_clock.UtcNow));
 
-    public IReadOnlyList<Booking>? GetSchedule(Guid roomId, DateOnly day)
+    public IReadOnlyList<Booking>? GetSchedule(Guid roomId, DateOnly day) =>
+        GetDaySchedule(roomId, day)?.Bookings;
+
+    public DaySchedule? GetDaySchedule(Guid roomId, DateOnly day)
     {
         var room = _rooms.FindById(roomId);
         if (room is null)
             return null;
 
         var period = _calendar.GetDayPeriod(day);
-        return period is null ? Array.Empty<Booking>() : room.GetBookingsIn(period);
+        return period is null
+            ? new DaySchedule(Array.Empty<Booking>(), Array.Empty<TimeSlot>())
+            : new DaySchedule(room.GetBookingsIn(period), room.GetFreeSlots(period));
+    }
+
+    public (Booking? Booking, BookingError? Error) GetBooking(Guid roomId, Guid bookingId)
+    {
+        var room = _rooms.FindById(roomId);
+        if (room is null)
+            return (null, BookingError.RoomNotFound(roomId));
+
+        var booking = room.Bookings.FirstOrDefault(candidate => candidate.Id == bookingId);
+        return booking is null ? (null, BookingError.BookingNotFound(bookingId)) : (booking, null);
     }
 
     public BookingResult Book(Guid roomId, Guid userId, DateTime start, DateTime end) =>
@@ -67,8 +90,9 @@ public sealed class BookingService
         if (slot is null)
             return BookingResult.Failure(BookingError.InvalidTimeRange(start, end));
 
-        if (weeks <= 0)
-            return BookingResult.Failure(BookingError.InvalidWeeks("Weeks must be at least 1"));
+        var lengthError = Recurrence.ValidateWeeks(weeks);
+        if (lengthError is not null)
+            return BookingResult.Failure(lengthError);
 
         return ExecuteInRoom(roomId, userId, (room, user) =>
         {

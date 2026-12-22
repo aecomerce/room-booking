@@ -245,7 +245,7 @@ namespace RoomBooking.ConsoleClient.Ui
             if (endTime is null)
                 return false;
 
-            var weeks = ConsoleInput.ReadInt("Количество недель", 1, 52);
+            var weeks = ConsoleInput.ReadInt("Количество недель", 1, Recurrence.MaxWeeks);
             if (weeks is null)
                 return false;
 

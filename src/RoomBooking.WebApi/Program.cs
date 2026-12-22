@@ -1,12 +1,13 @@
 using System.Globalization;
+using RoomBooking.Application.Abstractions;
 using RoomBooking.Application.Bookings;
+using RoomBooking.Application.Notifications;
 using RoomBooking.Domain.Results;
 using RoomBooking.Domain.Scheduling;
 using RoomBooking.Infrastructure;
 using RoomBooking.WebApi.Contracts;
 using RoomBooking.WebApi.ErrorMapping;
-
-
+const string BookingRoute = "GetBooking";
 var builder = WebApplication.CreateBuilder(args);
 
 // Хранилище, часы, уведомления, политика и BookingService регистрируются в одном
@@ -35,14 +36,22 @@ app.Use(async (context, next) =>
     try
     {
         await next(context);
+        if (!context.Response.HasStarted && context.Response.ContentType is null
+            && context.Response.StatusCode is StatusCodes.Status400BadRequest or StatusCodes.Status415UnsupportedMediaType)
+        {
+            context.Response.ContentLength = null;
+            await InvalidRequest(context.Response.StatusCode).ExecuteAsync(context);
+        }
     }
     catch (BadHttpRequestException exception) when (!context.Response.HasStarted)
     {
-        context.Response.StatusCode = exception.StatusCode;
-        await context.Response.WriteAsJsonAsync(new ErrorResponse(
-            "InvalidRequest", "Check the request format and use ISO 8601 with an explicit offset or Z for times."));
+        await InvalidRequest(exception.StatusCode).ExecuteAsync(context);
     }
-    catch (Exception exception)
+    catch (BookingWriteConflictException) when (!context.Response.HasStarted)
+    {
+        await Error(BookingError.BookingStorageBusy()).ExecuteAsync(context);
+    }
+    catch (Exception exception) when (!context.Response.HasStarted)
     {
         context.Response.Clear();
         context.Response.StatusCode = StatusCodes.Status500InternalServerError;
@@ -61,11 +70,15 @@ app.Use(async (context, next) =>
 
 app.MapGet("/configuration", (UniversityCalendar calendar) =>
     Results.Ok(new { universityTimeZone = calendar.TimeZoneId }));
+app.MapGet("/users", (BookingService service) => Results.Ok(service.GetUsers().Select(UserDto.From).ToList()));
 app.MapGet("/rooms", GetRooms);
-app.MapGet("/rooms/{roomId:guid}/schedule", GetSchedule);
-app.MapPost("/rooms/{roomId:guid}/bookings", CreateBooking);
-app.MapPut("/rooms/{roomId:guid}/bookings/{bookingId:guid}", RescheduleBooking);
-app.MapDelete("/rooms/{roomId:guid}/bookings/{bookingId:guid}", CancelBooking);
+app.MapGet("/rooms/{roomId}/schedule", GetSchedule);
+app.MapGet("/rooms/{roomId}/bookings/{bookingId}", GetBooking).WithName(BookingRoute);
+app.MapPost("/rooms/{roomId}/bookings", CreateBooking);
+app.MapPut("/rooms/{roomId}/bookings/{bookingId}", RescheduleBooking);
+app.MapDelete("/rooms/{roomId}/bookings/{bookingId}", CancelBooking);
+app.MapGet("/bookings", GetActiveBookings);
+app.MapGet("/notifications", GetNotifications);
 
 app.Run();
 
@@ -79,16 +92,40 @@ static IResult GetSchedule(Guid roomId, string? date, BookingService service)
         CultureInfo.InvariantCulture, DateTimeStyles.None, out day) || day == DateOnly.MaxValue))
         return BadRequest("InvalidDate", "Use a representable calendar day in YYYY-MM-DD format");
 
-    var bookings = service.GetSchedule(roomId, day);
-    return bookings is null
+    var schedule = service.GetDaySchedule(roomId, day);
+    return schedule is null
         ? Error(BookingError.RoomNotFound(roomId))
-        : Results.Ok(new RoomScheduleDto(roomId, day, bookings.Select(BookingDto.From).ToList()));
+        : Results.Ok(new RoomScheduleDto(roomId, day, schedule.Bookings.Select(BookingDto.From).ToList(),
+            schedule.FreeSlots.Select(slot => new FreeSlotDto(slot.Start, slot.End)).ToList()));
+}
+
+static IResult GetBooking(Guid roomId, Guid bookingId, BookingService service)
+{
+    var (booking, error) = service.GetBooking(roomId, bookingId);
+    return booking is null ? Error(error!) : Results.Ok(BookingDto.From(booking));
+}
+
+static IResult GetActiveBookings(BookingService service, HttpContext context)
+{
+    if (!TryGetKnownUserId(context, service, out var userId, out var error))
+        return error;
+
+    return Results.Ok(service.GetActiveBookings(userId).Select(ActiveBookingDto.From).ToList());
+}
+
+static IResult GetNotifications(INotificationReader reader, BookingService service, HttpContext context)
+{
+    if (!TryGetKnownUserId(context, service, out var userId, out var error))
+        return error;
+
+    return Results.Ok(reader.GetForUser(userId).Select(NotificationDto.From).ToList());
 }
 
 static IResult CreateBooking(
     Guid roomId,
     CreateBookingRequest request,
     BookingService service,
+    LinkGenerator links,
     HttpContext context)
 {
     if (!TryGetUserId(context, out var userId, out var error))
@@ -103,7 +140,9 @@ static IResult CreateBooking(
         return Error(result.Error!);
 
     var created = result.Created.Select(BookingDto.From).ToList();
-    return Results.Created($"/rooms/{roomId}/bookings/{created[0].Id}", created);
+    var location = links.GetPathByName(context, BookingRoute, new { roomId, bookingId = created[0].Id })
+        ?? throw new InvalidOperationException("Booking route is unavailable");
+    return Results.Created(location, created);
 }
 
 static IResult RescheduleBooking(
@@ -150,7 +189,7 @@ static IResult Error(BookingError error) =>
 static bool TryGetUserId(HttpContext context, out Guid userId, out IResult error)
 {
     if (context.Request.Headers.TryGetValue("X-User-Id", out var values)
-        && Guid.TryParse(values.FirstOrDefault(), out userId))
+        && values.Count == 1 && Guid.TryParse(values[0], out userId))
     {
         error = null!;
         return true;
@@ -158,6 +197,17 @@ static bool TryGetUserId(HttpContext context, out Guid userId, out IResult error
 
     userId = Guid.Empty;
     error = BadRequest("InvalidUserId", "X-User-Id header must contain a valid user id");
+    return false;
+}
+
+static bool TryGetKnownUserId(HttpContext context, BookingService service, out Guid userId, out IResult error)
+{
+    if (!TryGetUserId(context, out userId, out error))
+        return false;
+    if (service.UserExists(userId))
+        return true;
+
+    error = Error(BookingError.UserNotFound(userId));
     return false;
 }
 
@@ -175,6 +225,11 @@ static bool TryValidateTimeRange(DateTimeOffset? start, DateTimeOffset? end, out
 
 static IResult BadRequest(string code, string message) =>
     Results.Json(new ErrorResponse(code, message), statusCode: StatusCodes.Status400BadRequest);
+
+static IResult InvalidRequest(int statusCode) =>
+    Results.Json(new ErrorResponse("InvalidRequest",
+        "Check the request format and use ISO 8601 with an explicit offset or Z for times."),
+        statusCode: statusCode);
 
 // Делает класс Program доступным для WebApplicationFactory в тестах.
 public partial class Program { }

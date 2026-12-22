@@ -70,6 +70,8 @@ public sealed class BookingRetryTests
         }
 
         public IReadOnlyList<Room> GetAll() => [Current];
+        public IReadOnlyList<ActiveBooking> GetActiveBookings(Guid userId, DateTime utcNow) => throw new NotSupportedException();
+
         public void Save(Room room) => Current = room;
 
         public void Save(Room room, IReadOnlyList<DisplacementNotification> notifications)

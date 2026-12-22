@@ -284,6 +284,8 @@ public sealed class ConcurrentBookingTests
         }
 
         public IReadOnlyList<Room> GetAll() => _rooms.GetAll();
+        public IReadOnlyList<ActiveBooking> GetActiveBookings(Guid userId, DateTime utcNow) => _rooms.GetActiveBookings(userId, utcNow);
+
         public void Save(Room room) => _rooms.Save(room);
 
         public void Save(Room room, IReadOnlyList<DisplacementNotification> notifications)

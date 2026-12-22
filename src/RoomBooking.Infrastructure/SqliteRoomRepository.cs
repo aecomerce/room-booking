@@ -2,6 +2,7 @@ using System.Runtime.CompilerServices;
 using Microsoft.Data.Sqlite;
 using Microsoft.EntityFrameworkCore;
 using RoomBooking.Application.Abstractions;
+using RoomBooking.Application.Bookings;
 using RoomBooking.Application.Notifications;
 using RoomBooking.Domain.Rooms;
 
@@ -19,21 +20,22 @@ public sealed class SqliteRoomRepository : IRoomRepository
     private IQueryable<RoomRecord> RoomsWithBookings => _db.Rooms.AsNoTracking()
         .Include(room => room.Bookings).ThenInclude(booking => booking.Owner);
 
-    public Room? FindById(Guid roomId)
+    public Room? FindById(Guid roomId) => SqliteContention.Read(() =>
     {
-        try
-        {
-            var record = RoomsWithBookings.SingleOrDefault(room => room.Id == roomId);
-            return record is null ? null : Restore(record);
-        }
-        catch (SqliteException ex) when (SqliteContention.IsTemporary(ex))
-        {
-            throw new BookingWriteConflictException(ex);
-        }
-    }
+        var record = RoomsWithBookings.SingleOrDefault(room => room.Id == roomId);
+        return record is null ? null : Restore(record);
+    });
 
-    public IReadOnlyList<Room> GetAll() =>
-        RoomsWithBookings.OrderBy(room => room.Name).AsEnumerable().Select(Restore).ToList();
+    public IReadOnlyList<Room> GetAll() => SqliteContention.Read(() =>
+        RoomsWithBookings.OrderBy(room => room.Name).ThenBy(room => room.Id)
+            .AsEnumerable().Select(Restore).ToList());
+
+    public IReadOnlyList<ActiveBooking> GetActiveBookings(Guid userId, DateTime utcNow) => SqliteContention.Read(() =>
+        (from booking in _db.Set<BookingRecord>().AsNoTracking()
+         where booking.OwnerId == userId && booking.End > utcNow
+         join room in _db.Rooms.AsNoTracking() on booking.RoomId equals room.Id
+         orderby booking.Start, booking.Id
+         select new ActiveBooking(booking.Id, room.Id, room.Name, booking.Start, booking.End)).ToList());
 
     private static Room Restore(RoomRecord record)
     {
