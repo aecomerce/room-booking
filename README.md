@@ -82,7 +82,30 @@ dotnet run --project src/RoomBooking.WebApi
 По умолчанию приложение использует `roombooking-utc.db`. Для прогона на отдельном
 временном файле см. [инструкцию по запуску](docs/time-contract.md#запуск-с-новой-sqlite-базой).
 
-Сборка и тесты из корня репозитория.
+### Web API и консоль на общей базе
+
+Откройте два терминала в корне репозитория. В первом запустите Web API с
+явным абсолютным путём к демонстрационной базе.
+
+```bash
+ConnectionStrings__RoomBooking="Data Source=$PWD/roombooking-demo-utc.db" \
+  dotnet run --project src/RoomBooking.WebApi
+```
+
+Во втором запустите консоль с тем же путём.
+
+```bash
+ROOMBOOKING_CONNECTION_STRING="Data Source=$PWD/roombooking-demo-utc.db" \
+  dotnet run --project src/RoomBooking.ConsoleClient
+```
+
+Первый запущенный экземпляр создаст схему и демонстрационные данные, если файла
+ещё нет. При переопределении часового пояса задайте одинаковое значение
+`University__TimeZoneId` в обоих терминалах.
+
+### Сборка и тесты
+
+Выполните из корня репозитория.
 
 ```bash
 dotnet restore
