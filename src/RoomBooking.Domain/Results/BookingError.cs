@@ -8,10 +8,16 @@ namespace RoomBooking.Domain.Results;
 public sealed record BookingError(BookingErrorCode Code, string Message)
 {
     public static BookingError InvalidTimeRange(DateTime start, DateTime end) =>
-        new(BookingErrorCode.InvalidTimeRange, $"End {end:g} must be after start {start:g}");
+        new(BookingErrorCode.InvalidTimeRange, $"End {end:O} must be after start {start:O}");
+
+    public static BookingError InvalidWeeks(string message) =>
+        new(BookingErrorCode.InvalidWeeks, message);
+
+    public static BookingError InvalidLocalTime() =>
+        new(BookingErrorCode.InvalidLocalTime, "A weekly occurrence contains an invalid or ambiguous university time");
 
     public static BookingError InPast(TimeSlot slot) =>
-        new(BookingErrorCode.InPast, $"Slot starting at {slot.Start:g} is in the past");
+        new(BookingErrorCode.InPast, $"Slot starting at {slot.Start:O} is in the past");
 
     public static BookingError TooLong(TimeSpan maxDuration) =>
         new(BookingErrorCode.TooLong, $"Booking must not be longer than {maxDuration}");
@@ -25,7 +31,7 @@ public sealed record BookingError(BookingErrorCode Code, string Message)
 
     public static BookingError Overlap(TimeSlot occupied) =>
         new(BookingErrorCode.Overlap,
-            $"Room is occupied from {occupied.Start:g} to {occupied.End:g}");
+            $"Room is occupied from {occupied.Start:O} to {occupied.End:O}");
 
     public static BookingError BookingNotFound(Guid bookingId) =>
         new(BookingErrorCode.BookingNotFound, $"Booking {bookingId} not found");
@@ -38,4 +44,7 @@ public sealed record BookingError(BookingErrorCode Code, string Message)
 
     public static BookingError UserNotFound(Guid userId) =>
         new(BookingErrorCode.UserNotFound, $"User {userId} not found");
+
+    public static BookingError BookingStorageBusy() =>
+        new(BookingErrorCode.BookingStorageBusy, "Booking storage is temporarily busy. Try again.");
 }

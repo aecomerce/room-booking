@@ -1,3 +1,4 @@
+using RoomBooking.Domain.Scheduling;
 using RoomBooking.Application.Bookings;
 using RoomBooking.Domain.Results;
 using RoomBooking.Domain.Rooms;
@@ -10,8 +11,9 @@ namespace RoomBooking.Application.Tests;
 public class BookingServiceTests
 {
     // Вторник, 1 декабря 2026, 09:00
-    private static readonly DateTime Now = new(2026, 12, 1, 9, 0, 0);
-    private static readonly DateTime WednesdayTen = new(2026, 12, 2, 10, 0, 0);
+    private static readonly UniversityCalendar Calendar = new(TimeZoneInfo.FindSystemTimeZoneById("Asia/Yekaterinburg"));
+    private static readonly DateTime Now = new(2026, 12, 1, 4, 0, 0, DateTimeKind.Utc);
+    private static readonly DateTime WednesdayTen = new(2026, 12, 2, 5, 0, 0, DateTimeKind.Utc);
 
     private InMemoryRoomRepository _rooms = null!;
     private InMemoryUserRepository _users = null!;
@@ -28,7 +30,7 @@ public class BookingServiceTests
         _users = new InMemoryUserRepository();
         _notifications = new RecordingNotificationSender();
         _service = new BookingService(
-            _rooms, _users, new FixedClock(Now), _notifications, BookingPolicy.CreateDefault());
+            _rooms, _users, new FixedClock(Now), _notifications, BookingPolicy.CreateDefault(Calendar), Calendar);
 
         _room = new Room(Guid.NewGuid(), "Р-401", 30);
         _student = new User(Guid.NewGuid(), "Студент", UserRole.Student);
@@ -103,6 +105,32 @@ public class BookingServiceTests
             _room.Id, _teacher.Id, WednesdayTen, WednesdayTen.AddHours(2), weeks: 3);
 
         Assert.That(result.Created.Count, Is.EqualTo(3));
+    }
+
+    [TestCase(1, 1)]
+    [TestCase(52, 52)]
+    [TestCase(0, 0)]
+    [TestCase(-1, 0)]
+    [TestCase(53, 0)]
+    [TestCase(int.MaxValue, 0)]
+    public void BookWeekly_EnforcesCommonLengthBeforeWriting(int weeks, int expectedCount)
+    {
+        var result = _service.BookWeekly(_room.Id, _teacher.Id, WednesdayTen, WednesdayTen.AddHours(1), weeks);
+
+        Assert.That(result.Error?.Code, Is.EqualTo(expectedCount > 0 ? null : BookingErrorCode.InvalidWeeks));
+        Assert.That(_room.Bookings, Has.Count.EqualTo(expectedCount));
+        Assert.That(_rooms.SaveCount, Is.EqualTo(expectedCount > 0 ? 1 : 0));
+    }
+
+    [Test]
+    public void BookWeekly_RejectsUnrepresentableFutureOccurrenceWithoutWriting()
+    {
+        var start = new DateTime(9999, 12, 29, 5, 0, 0, DateTimeKind.Utc);
+        var result = _service.BookWeekly(_room.Id, _teacher.Id, start, start.AddHours(1), 2);
+
+        Assert.That(result.Error?.Code, Is.EqualTo(BookingErrorCode.InvalidWeeks));
+        Assert.That(_room.Bookings, Is.Empty);
+        Assert.That(_rooms.SaveCount, Is.Zero);
     }
 
     [Test]

@@ -11,5 +11,8 @@ public enum BookingErrorCode
     NotOwner,
     RoomNotFound,
     UserNotFound,
-    OutsideWorkingHours
+    OutsideWorkingHours,
+    InvalidWeeks,
+    InvalidLocalTime,
+    BookingStorageBusy
 }

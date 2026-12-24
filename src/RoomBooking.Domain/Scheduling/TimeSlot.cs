@@ -7,6 +7,8 @@ public sealed record TimeSlot
 {
     public TimeSlot(DateTime start, DateTime end)
     {
+        if (start.Kind != DateTimeKind.Utc || end.Kind != DateTimeKind.Utc)
+            throw new ArgumentException("Slot boundaries must be UTC");
         if (end <= start)
             throw new ArgumentException($"Slot end {end} must be after start {start}", nameof(end));
 
@@ -31,11 +33,4 @@ public sealed record TimeSlot
     public bool Overlaps(TimeSlot other) => Start < other.End && other.Start < End;
 
     public TimeSlot ShiftBy(TimeSpan offset) => new(Start + offset, End + offset);
-
-    public IEnumerable<DayOfWeek> GetCoveredDays()
-    {
-        var lastMoment = End.AddTicks(-1);
-        for (var day = Start.Date; day <= lastMoment.Date; day = day.AddDays(1))
-            yield return day.DayOfWeek;
-    }
 }

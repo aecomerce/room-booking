@@ -4,6 +4,7 @@ using RoomBooking.Application.Abstractions;
 using RoomBooking.Application.Bookings;
 using RoomBooking.Domain.Rooms;
 using RoomBooking.Domain.Rules;
+using RoomBooking.Domain.Scheduling;
 using RoomBooking.Domain.Users;
 
 namespace RoomBooking.Infrastructure.Tests;
@@ -14,7 +15,8 @@ public class RepositoryTests
     private static readonly Guid StudentId = Guid.Parse("11111111-1111-1111-1111-111111111111");
     private static readonly Guid TeacherId = Guid.Parse("22222222-2222-2222-2222-222222222222");
     private static readonly Guid RoomId = Guid.Parse("aaaaaaaa-aaaa-aaaa-aaaa-aaaaaaaaaaaa");
-    private static readonly DateTime Start = new(2026, 12, 2, 10, 0, 0);
+    private static readonly UniversityCalendar Calendar = new(TimeZoneInfo.FindSystemTimeZoneById("Asia/Yekaterinburg"));
+    private static readonly DateTime Start = new(2026, 12, 2, 5, 0, 0, DateTimeKind.Utc);
 
     private SqliteConnection _connection = null!;
     private DbContextOptions<RoomBookingDbContext> _options = null!;
@@ -113,13 +115,78 @@ public class RepositoryTests
         Assert.That(rooms.FindById(RoomId)!.Bookings.Single().Id, Is.EqualTo(booked.Created.Single().Id));
     }
 
+    [Test]
+    public void UtcFile_RestoresExactTicksAndKindAfterReopen()
+    {
+        var directory = Directory.CreateTempSubdirectory("room-utc-test-");
+        try
+        {
+            var path = Path.Combine(directory.FullName, "new-utc.db");
+            var options = new DbContextOptionsBuilder<RoomBookingDbContext>()
+                .UseSqlite(new SqliteConnectionStringBuilder { DataSource = path, Pooling = false }.ToString()).Options;
+            var start = Start.AddTicks(7);
+            var end = start.AddHours(1);
+            Guid bookingId;
+            using (var initial = new RoomBookingDbContext(options))
+            {
+                initial.InitializeUtcStorage();
+                bookingId = CreateService(initial).Book(RoomId, StudentId, start, end).Created.Single().Id;
+            }
+
+            using var reopened = new RoomBookingDbContext(options);
+            reopened.InitializeUtcStorage();
+            var booking = new SqliteRoomRepository(reopened).FindById(RoomId)!.Bookings.Single();
+            Assert.That(booking.Id, Is.EqualTo(bookingId));
+            Assert.That(booking.Slot.Start.Ticks, Is.EqualTo(start.Ticks));
+            Assert.That(booking.Slot.End.Ticks, Is.EqualTo(end.Ticks));
+            Assert.That(booking.Slot.Start.Kind, Is.EqualTo(DateTimeKind.Utc));
+            Assert.That(booking.Slot.End.Kind, Is.EqualTo(DateTimeKind.Utc));
+        }
+        finally
+        {
+            directory.Delete(recursive: true);
+        }
+    }
+
+    [Test]
+    public void LegacyFile_IsRejectedWithoutChangingItsBytes()
+    {
+        var directory = Directory.CreateTempSubdirectory("room-legacy-test-");
+        try
+        {
+            var path = Path.Combine(directory.FullName, "legacy.db");
+            var connectionString = new SqliteConnectionStringBuilder { DataSource = path, Pooling = false }.ToString();
+            using (var connection = new SqliteConnection(connectionString))
+            {
+                connection.Open();
+                using var command = connection.CreateCommand();
+                command.CommandText = """
+                    CREATE TABLE BookingRecord (Start TEXT, End TEXT);
+                    INSERT INTO BookingRecord VALUES ('2026-12-02 10:00:00', '2026-12-02 11:00:00');
+                    """;
+                command.ExecuteNonQuery();
+            }
+
+            var before = File.ReadAllBytes(path);
+            var options = new DbContextOptionsBuilder<RoomBookingDbContext>().UseSqlite(connectionString).Options;
+            using var database = new RoomBookingDbContext(options);
+            Assert.That(() => database.InitializeUtcStorage(), Throws.InvalidOperationException.With.Message.Contains("UTC schema"));
+            Assert.That(File.ReadAllBytes(path), Is.EqualTo(before));
+            Assert.That(directory.GetFiles().Select(file => file.Name), Is.EqualTo(new[] { "legacy.db" }));
+        }
+        finally
+        {
+            directory.Delete(recursive: true);
+        }
+    }
+
     private static BookingService CreateService(RoomBookingDbContext db) =>
         new(new SqliteRoomRepository(db), new SqliteUserRepository(db),
-            new FixedClock(), new Notifications(), BookingPolicy.CreateDefault());
+            new FixedClock(), new Notifications(), BookingPolicy.CreateDefault(Calendar), Calendar);
 
     private sealed class FixedClock : IClock
     {
-        public DateTime Now => Start.AddDays(-1);
+        public DateTime UtcNow => Start.AddDays(-1);
     }
 
     private sealed class Notifications : INotificationSender
