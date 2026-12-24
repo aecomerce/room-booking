@@ -68,6 +68,9 @@ app.Use(async (context, next) =>
     }
 });
 
+app.UseDefaultFiles();
+app.UseStaticFiles();
+
 app.MapGet("/configuration", (UniversityCalendar calendar) =>
     Results.Ok(new { universityTimeZone = calendar.TimeZoneId }));
 app.MapGet("/users", (BookingService service) => Results.Ok(service.GetUsers().Select(UserDto.From).ToList()));
