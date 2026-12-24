@@ -1,6 +1,7 @@
 using System.Collections.Concurrent;
 using System.Diagnostics;
 using System.Net.Http.Json;
+using System.Text;
 using System.Text.Json;
 using Microsoft.Data.Sqlite;
 using Microsoft.EntityFrameworkCore;
@@ -41,6 +42,39 @@ public sealed class SqliteStartupTests
             using var restarted = new ApiProcess(path);
             await AssertReady(restarted);
             AssertDatabase(path, upgrade ? 1 : 0);
+        }
+    }
+
+    [Test]
+    public async Task UnicodePaths_InitializeSharedOrSeparateFiles()
+    {
+        const string probeName = "probe-caf\u00e9";
+        File.WriteAllText(DatabasePath(probeName), "probe");
+        var aliasesShareFile = File.Exists(DatabasePath(probeName.Normalize(NormalizationForm.FormD)));
+
+        for (var i = 0; i < 4; i++)
+        {
+            var name = $"caf\u00e9-{i}.db";
+            var composed = DatabasePath(name);
+            var decomposed = DatabasePath(name.Normalize(NormalizationForm.FormD));
+            using (var first = new ApiProcess(composed))
+            using (var second = new ApiProcess(decomposed))
+            {
+                await AssertBothReady(first, second);
+                AssertDatabase(composed, 0);
+                AssertDatabase(decomposed, 0);
+            }
+
+            Assert.That(RoomBookingDbContext.GetInitializationMutexName(composed),
+                Is.EqualTo(RoomBookingDbContext.GetInitializationMutexName(decomposed)));
+
+            using (var database = Open(composed))
+                InsertReferenceBooking(database);
+
+            using var restarted = new ApiProcess(decomposed);
+            await AssertReady(restarted);
+            AssertDatabase(composed, 1);
+            AssertDatabase(decomposed, aliasesShareFile ? 1 : 0);
         }
     }
 
@@ -171,8 +205,13 @@ public sealed class SqliteStartupTests
             context.InitializeUtcStorage();
 
         using var connection = Open(path);
+        Execute(connection, "DROP TABLE Notifications");
+        InsertReferenceBooking(connection);
+    }
+
+    private static void InsertReferenceBooking(SqliteConnection connection)
+    {
         Execute(connection, """
-            DROP TABLE Notifications;
             INSERT INTO BookingRecord (Id, RoomId, OwnerId, StartUtcTicks, EndUtcTicks)
             SELECT 'ABBBBBBB-BBBB-4BBB-ABBB-BBBBBBBBBBBB', MIN(Id), (SELECT MIN(Id) FROM Users), 639031860000000007, 639031896000000007
             FROM Rooms;

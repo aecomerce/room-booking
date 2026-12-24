@@ -98,7 +98,7 @@ public sealed class RoomBookingDbContext : DbContext
 
     internal static string GetInitializationMutexName(string path)
     {
-        var canonicalPath = ResolveLinks(new FileInfo(Path.GetFullPath(path)));
+        var canonicalPath = ResolveLinks(new FileInfo(Path.GetFullPath(path))).Normalize(NormalizationForm.FormC);
         if (OperatingSystem.IsWindows() || OperatingSystem.IsMacOS())
             canonicalPath = canonicalPath.ToUpperInvariant();
         var hash = Convert.ToHexString(SHA256.HashData(Encoding.UTF8.GetBytes(canonicalPath)));
