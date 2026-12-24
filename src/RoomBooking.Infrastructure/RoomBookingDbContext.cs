@@ -1,4 +1,6 @@
 using System.Data.Common;
+using System.Security.Cryptography;
+using System.Text;
 using Microsoft.Data.Sqlite;
 using Microsoft.EntityFrameworkCore;
 using RoomBooking.Application.Notifications;
@@ -8,6 +10,8 @@ namespace RoomBooking.Infrastructure;
 
 public sealed class RoomBookingDbContext : DbContext
 {
+    private static readonly TimeSpan InitializationTimeout = TimeSpan.FromSeconds(10);
+
     public RoomBookingDbContext(DbContextOptions<RoomBookingDbContext> options) : base(options)
     {
     }
@@ -20,14 +24,49 @@ public sealed class RoomBookingDbContext : DbContext
     {
         var connection = Database.GetDbConnection();
         var options = new SqliteConnectionStringBuilder(connection.ConnectionString);
-        var isMemory = options.Mode == SqliteOpenMode.Memory || options.DataSource == ":memory:";
-        if (!isMemory && File.Exists(connection.DataSource))
+        var path = GetStoragePath(options);
+        if (path is null)
         {
-            if (NeedsNotificationSchema(options))
-                AddNotificationSchema();
+            CreateUtcSchema(connection);
             return;
         }
 
+        using var mutex = new Mutex(false, GetInitializationMutexName(path));
+        try
+        {
+            if (!mutex.WaitOne(InitializationTimeout))
+                throw new TimeoutException("Timed out waiting to initialize the SQLite database.");
+        }
+        catch (AbandonedMutexException)
+        {
+            // The previous process exited while holding the mutex. This process now owns it.
+        }
+
+        try
+        {
+            if (File.Exists(path))
+            {
+                if (InspectExistingSchema(options, path) is { } needsNotifications)
+                {
+                    if (needsNotifications)
+                        AddNotificationSchema();
+                    return;
+                }
+
+                // An interrupted first startup can leave an empty database behind.
+                Database.ExecuteSqlRaw("PRAGMA journal_mode = WAL");
+            }
+
+            CreateUtcSchema(connection);
+        }
+        finally
+        {
+            mutex.ReleaseMutex();
+        }
+    }
+
+    private void CreateUtcSchema(DbConnection connection)
+    {
         Database.EnsureCreated();
         Database.OpenConnection();
         try
@@ -40,16 +79,71 @@ public sealed class RoomBookingDbContext : DbContext
         }
     }
 
-    private static bool NeedsNotificationSchema(SqliteConnectionStringBuilder options)
+    private static bool? InspectExistingSchema(SqliteConnectionStringBuilder options, string path)
     {
+        options.DataSource = path;
         options.Mode = SqliteOpenMode.ReadOnly;
         options.Pooling = false;
         using var readOnly = new SqliteConnection(options.ConnectionString);
         readOnly.Open();
-        ValidateUtcSchema(readOnly);
         using var command = readOnly.CreateCommand();
+        command.CommandText = "SELECT COUNT(*) FROM sqlite_schema";
+        if (Convert.ToInt64(command.ExecuteScalar()) == 0)
+            return null;
+
+        ValidateUtcSchema(readOnly);
         command.CommandText = "SELECT COUNT(*) FROM sqlite_schema WHERE type = 'table' AND name = 'Notifications'";
         return Convert.ToInt64(command.ExecuteScalar()) == 0;
+    }
+
+    internal static string GetInitializationMutexName(string path)
+    {
+        var canonicalPath = ResolveLinks(new FileInfo(Path.GetFullPath(path)));
+        if (OperatingSystem.IsWindows() || OperatingSystem.IsMacOS())
+            canonicalPath = canonicalPath.ToUpperInvariant();
+        var hash = Convert.ToHexString(SHA256.HashData(Encoding.UTF8.GetBytes(canonicalPath)));
+        return $@"Global\RoomBooking-SQLite-{hash}";
+    }
+
+    private static string ResolveLinks(FileSystemInfo entry)
+    {
+        if (entry.LinkTarget is not null)
+            return ResolveLinks(entry.ResolveLinkTarget(returnFinalTarget: true)!);
+
+        var parent = entry is DirectoryInfo directory ? directory.Parent : ((FileInfo)entry).Directory;
+        return parent is null ? entry.FullName : Path.Combine(ResolveLinks(parent), entry.Name);
+    }
+
+    private static string? GetStoragePath(SqliteConnectionStringBuilder options)
+    {
+        var source = options.DataSource;
+        if (options.Mode == SqliteOpenMode.Memory || source.Equals(":memory:", StringComparison.OrdinalIgnoreCase))
+            return null;
+
+        if (source.StartsWith("file:", StringComparison.OrdinalIgnoreCase))
+        {
+            var end = source.IndexOfAny(['?', '#']);
+            var fileName = end < 0 ? source : source[..end];
+            if (end >= 0 && source[end] == '?' && source[(end + 1)..].Split('#', 2)[0]
+                    .Split('&').Select(Uri.UnescapeDataString).Contains("mode=memory"))
+                return null;
+
+            source = fileName.StartsWith("file://", StringComparison.OrdinalIgnoreCase)
+                ? new Uri(fileName).LocalPath
+                : Uri.UnescapeDataString(fileName[5..]);
+            if (OperatingSystem.IsWindows() && source.Length > 2 && source[0] == '/' && source[2] == ':')
+                source = source[1..];
+            if (source == ":memory:")
+                return null;
+        }
+        else if (AppDomain.CurrentDomain.GetData("DataDirectory") is string { Length: > 0 } dataDirectory)
+        {
+            const string macro = "|DataDirectory|";
+            source = Path.Combine(dataDirectory, source.StartsWith(macro, StringComparison.OrdinalIgnoreCase)
+                ? source[macro.Length..] : source);
+        }
+
+        return source.Length == 0 ? null : Path.GetFullPath(source);
     }
 
     private void AddNotificationSchema()

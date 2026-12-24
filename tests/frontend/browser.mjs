@@ -182,7 +182,7 @@ async function page(section) {
 }
 
 async function openFirstRoom() {
-    await page("rooms");
+    if (!(await visible("#rooms-view"))) await page("rooms");
     await waitVisible(".room-card a");
     await click(".room-card a");
     await waitVisible("#schedule-view");
